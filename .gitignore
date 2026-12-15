@@ -46,3 +46,7 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Backend secrets and dependencies
+backend/node_modules/
+backend/.env

@@ -1,0 +1,122 @@
+const router = require('express').Router();
+const { Post, Reaction } = require('../models');
+const { authenticate, requireAdmin } = require('../middleware/auth');
+const { asyncHandler, httpError, pick, parsePage, requireId, oneOf } = require('../utils/http');
+const C = require('../config/constants');
+const { notifyUsers } = require('../services/notification.service');
+
+const visibleTo = (user) => ({ $or: [{ status: 'approved', visibility: 'public' }, { user: user._id }] });
+
+// POST /api/posts   (starts as "pending" until an admin approves it)
+router.post('/', authenticate, asyncHandler(async (req, res) => {
+  const data = pick(req.body, ['content', 'postType', 'mediaUrl', 'mediaType', 'location', 'visibility', 'hazardTag']);
+  const post = await Post.create({ ...data, user: req.user._id, status: 'pending' });
+  res.status(201).json({ post });
+}));
+
+// GET /api/posts   community feed: approved public posts + my own, with reaction counts
+router.get('/', authenticate, asyncHandler(async (req, res) => {
+  const { limit, skip } = parsePage(req.query);
+  const posts = await Post.find(visibleTo(req.user)).sort({ createdAt: -1 }).skip(skip).limit(limit)
+    .populate('user', 'fullName username profileImage').lean();
+  const ids = posts.map((p) => p._id);
+
+  const [counts, mine] = await Promise.all([
+    Reaction.aggregate([
+      { $match: { post: { $in: ids } } },
+      { $group: { _id: { post: '$post', type: '$reactionType' }, count: { $sum: 1 } } },
+    ]),
+    Reaction.find({ user: req.user._id, post: { $in: ids } }).lean(),
+  ]);
+  const countMap = {};
+  counts.forEach((c) => { (countMap[String(c._id.post)] ||= {})[c._id.type] = c.count; });
+  const mineTypesMap = {};
+  mine.forEach((r) => { (mineTypesMap[String(r.post)] ||= []).push(r.reactionType); });
+
+  res.json({
+    posts: posts.map((p) => {
+      const pid = String(p._id);
+      const myReactions = mineTypesMap[pid] || [];
+      return {
+        ...p,
+        reactions: countMap[pid] || {},
+        myReactions,
+        myReaction: myReactions[0] || null,
+        isLiked: myReactions.includes('like'),
+        isApproved: myReactions.includes('helpful'),
+      };
+    }),
+  });
+}));
+
+// GET /api/posts/admin?status=pending  (admin moderation queue)
+router.get('/admin', authenticate, requireAdmin, asyncHandler(async (req, res) => {
+  const status = oneOf(req.query.status || 'pending', C.REVIEW_STATUS, 'status');
+  const { limit, skip } = parsePage(req.query);
+  const posts = await Post.find({ status }).sort({ createdAt: 1 }).skip(skip).limit(limit)
+    .populate('user', 'fullName username');
+  res.json({ posts });
+}));
+
+// PATCH /api/posts/:id/review  { decision }  (admin)
+router.patch('/:id/review', authenticate, requireAdmin, asyncHandler(async (req, res) => {
+  const decision = oneOf(req.body.decision, ['approved', 'rejected'], 'decision');
+  const post = await Post.findById(requireId(req.params.id));
+  if (!post) throw httpError(404, 'Post not found');
+  if (post.status !== 'pending') throw httpError(409, `Post already ${post.status}`);
+  post.status = decision;
+  post.reviewedBy = req.user._id;
+  post.reviewedAt = new Date();
+  await post.save();
+  const approved = decision === 'approved';
+  await notifyUsers([post.user], {
+    type: approved ? 'report_approved' : 'report_rejected',
+    title: approved ? 'Post approved' : 'Post rejected',
+    message: approved ? 'Your post is now visible to the community.' : 'Your post was reviewed and rejected.',
+  });
+  res.json({ post });
+}));
+
+// DELETE /api/posts/:id  (owner or admin)
+router.delete('/:id', authenticate, asyncHandler(async (req, res) => {
+  const post = await Post.findById(requireId(req.params.id));
+  if (!post || (String(post.user) !== String(req.user._id) && req.user.role !== 'admin')) throw httpError(404, 'Post not found');
+  await Reaction.deleteMany({ post: post._id });
+  await post.deleteOne();
+  res.json({ deleted: true });
+}));
+
+// POST /api/posts/:id/share   increment share counter
+router.post('/:id/share', authenticate, asyncHandler(async (req, res) => {
+  const post = await Post.findOneAndUpdate(
+    { _id: requireId(req.params.id), ...visibleTo(req.user) },
+    { $inc: { sharesCount: 1 } },
+    { returnDocument: 'after' }
+  );
+  if (!post) throw httpError(404, 'Post not found');
+  res.json({ postId: post._id, sharesCount: post.sharesCount });
+}));
+
+// PUT /api/posts/:id/reaction  { reactionType }   one reaction per (user, post, type)
+router.put('/:id/reaction', authenticate, asyncHandler(async (req, res) => {
+  const reactionType = oneOf(req.body.reactionType, C.REACTION_TYPES, 'reactionType');
+  const post = await Post.findOne({ _id: requireId(req.params.id), ...visibleTo(req.user) });
+  if (!post) throw httpError(404, 'Post not found');
+  const reaction = await Reaction.findOneAndUpdate(
+    { user: req.user._id, post: post._id, reactionType },
+    { reactionDate: new Date() },
+    { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true }
+  );
+  res.json({ reaction });
+}));
+
+router.delete('/:id/reaction', authenticate, asyncHandler(async (req, res) => {
+  const filter = { user: req.user._id, post: requireId(req.params.id) };
+  if (req.query.reactionType || req.body?.reactionType) {
+    filter.reactionType = oneOf(req.query.reactionType || req.body.reactionType, C.REACTION_TYPES, 'reactionType');
+  }
+  await Reaction.deleteOne(filter);
+  res.json({ deleted: true });
+}));
+
+module.exports = router;

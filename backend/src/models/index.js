@@ -1,0 +1,15 @@
+module.exports = {
+  User: require('./User'),
+  Hazard: require('./Hazard'),
+  HazardReport: require('./HazardReport'),
+  UserRoute: require('./UserRoute'),
+  Verification: require('./Verification'),
+  ResolutionRequest: require('./ResolutionRequest'),
+  DetectionSession: require('./DetectionSession'),
+  Detection: require('./Detection'),
+  Post: require('./Post'),
+  Reaction: require('./Reaction'),
+  Notification: require('./Notification'),
+  Receive: require('./Receive'),
+  Faq: require('./Faq'),
+};
