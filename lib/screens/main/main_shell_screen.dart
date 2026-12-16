@@ -34,17 +34,30 @@ class _MainShellScreenState extends State<MainShellScreen> {
     }
   }
 
-  static const List<Widget> _tabs = [
-    CommunityScreen(),
-    MainMapScreen(),
-    DashboardScreen(),
-    ProfileScreen(),
-  ];
+  void _onTabTap(int index) {
+    final appState = AppStateScope.of(context);
+    appState.setTabIndex(index);
+    if (index == 0) {
+      appState.refreshCommunityFeed();
+    } else if (index == 1) {
+      appState.refreshHazards();
+    } else if (index == 2) {
+      appState.refreshDashboardData();
+    } else if (index == 3) {
+      appState.refreshDashboardStats().catchError((_) {});
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
     final currentIndex = appState.currentTabIndex;
+    final tabs = [
+      const CommunityScreen(),
+      MainMapScreen(isActiveTab: currentIndex == 1),
+      const DashboardScreen(),
+      const ProfileScreen(),
+    ];
 
     return Scaffold(
       body: SafeArea(
@@ -54,7 +67,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
             Expanded(
               child: IndexedStack(
                 index: currentIndex,
-                children: _tabs,
+                children: tabs,
               ),
             ),
           ],
@@ -64,7 +77,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
         top: false,
         child: RoadSafetyBottomNav(
           currentIndex: currentIndex,
-          onTap: appState.setTabIndex,
+          onTap: _onTabTap,
         ),
       ),
     );

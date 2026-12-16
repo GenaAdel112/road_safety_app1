@@ -22,12 +22,34 @@ class ScoredRouteResult {
     required this.hazardsOnRoute,
     required this.safetyScorePercent,
     required this.graphCost,
+    this.originLabel = 'Current Location',
+    this.destinationLabel = 'Destination',
+    this.followLiveGpsStart = true,
   });
 
   final MapsRouteOption route;
   final List<HazardModel> hazardsOnRoute;
   final int safetyScorePercent;
   final double graphCost;
+  final String originLabel;
+  final String destinationLabel;
+  final bool followLiveGpsStart;
+
+  ScoredRouteResult copyWithMetadata({
+    String? originLabel,
+    String? destinationLabel,
+    bool? followLiveGpsStart,
+  }) {
+    return ScoredRouteResult(
+      route: route,
+      hazardsOnRoute: hazardsOnRoute,
+      safetyScorePercent: safetyScorePercent,
+      graphCost: graphCost,
+      originLabel: originLabel ?? this.originLabel,
+      destinationLabel: destinationLabel ?? this.destinationLabel,
+      followLiveGpsStart: followLiveGpsStart ?? this.followLiveGpsStart,
+    );
+  }
 }
 
 /// Spatial Road-Hazard Graph using Google Maps route coordinates & MongoDB hazards.

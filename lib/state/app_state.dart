@@ -42,6 +42,8 @@ class AppState extends ChangeNotifier {
   bool _isDarkMode = false;
   bool _isArabicHint = false;
   int _currentTabIndex = 0;
+  bool _isSyncing = false;
+  String? _lastSyncError;
 
   // Settings toggles matching Settings screen
   bool nearbyHazardAlerts = true;
@@ -58,6 +60,9 @@ class AppState extends ChangeNotifier {
   String lastSubmittedLocation = 'Abbas Fareed St, Aswan';
 
   UserModel get user => _user;
+  bool get isSyncing => _isSyncing;
+  String? get lastSyncError => _lastSyncError;
+  bool get isAuthenticated => _api?.client.hasToken ?? false;
   List<CommunityPostModel> get posts => List.unmodifiable(_posts);
   List<CommunityPostModel> get favoritePosts =>
       _posts.where((p) => p.isLiked).toList(growable: false);
@@ -103,11 +108,8 @@ class AppState extends ChangeNotifier {
       return;
     }
     _user = await api.login(identifier: identifier.trim(), password: password);
-    _currentTabIndex = 0;
-    notifyListeners();
-    await _hydrateAuthenticatedData().catchError((Object e) {
-      debugPrint('Hydration warning after login: $e');
-    });
+    _prepareLiveAuthenticatedSession(api);
+    await _hydrateAuthenticatedData();
   }
 
   Future<void> signUpAsync({
@@ -138,11 +140,8 @@ class AppState extends ChangeNotifier {
       dateOfBirth: dateOfBirth,
       city: city,
     );
-    _currentTabIndex = 0;
-    notifyListeners();
-    await _hydrateAuthenticatedData().catchError((Object e) {
-      debugPrint('Hydration warning after signUp: $e');
-    });
+    _prepareLiveAuthenticatedSession(api);
+    await _hydrateAuthenticatedData();
   }
 
   Future<List<Map<String, dynamic>>> fetchSocialAccounts(
@@ -169,11 +168,45 @@ class AppState extends ChangeNotifier {
       fullName: fullName,
       providerId: providerId,
     );
+    _prepareLiveAuthenticatedSession(api);
+    await _hydrateAuthenticatedData();
+  }
+
+  void _prepareLiveAuthenticatedSession(ApiRoadSafetyRepository api) {
+    // Strip all starter MockData so only real MongoDB records appear.
+    _posts = [];
+    _hazards = [];
+    _recentDetections = [];
+    _notifications = [];
+    _recentPlaces = [];
+    _applyServerSettings(api.lastUserSettings);
     _currentTabIndex = 0;
+    _isSyncing = true;
+    _lastSyncError = null;
     notifyListeners();
-    await _hydrateAuthenticatedData().catchError((Object e) {
-      debugPrint('Hydration warning after social login: $e');
-    });
+  }
+
+  void _applyServerSettings(Map<String, bool> s) {
+    if (s.isEmpty) return;
+    if (s.containsKey('nearbyHazardAlerts')) {
+      nearbyHazardAlerts = s['nearbyHazardAlerts']!;
+    }
+    if (s.containsKey('visionDetection')) {
+      visionDetection = s['visionDetection']!;
+    }
+    if (s.containsKey('motionVerification')) {
+      motionVerification = s['motionVerification']!;
+    }
+    if (s.containsKey('lowDataMode')) lowDataMode = s['lowDataMode']!;
+    if (s.containsKey('anonymizeHazardReports')) {
+      anonymizeHazardReports = s['anonymizeHazardReports']!;
+    }
+    if (s.containsKey('showVerifiedBadge')) {
+      showVerifiedBadge = s['showVerifiedBadge']!;
+    }
+    if (s.containsKey('locationHistory')) {
+      locationHistory = s['locationHistory']!;
+    }
   }
 
   void login({required String identifier, required String password}) {
@@ -218,13 +251,14 @@ class AppState extends ChangeNotifier {
     );
   }
 
-  void updateProfile({
+  Future<bool> updateProfileAsync({
     required String fullName,
     required String password,
     required String email,
     required String phoneNumber,
     required String city,
-  }) {
+  }) async {
+    final previous = _user;
     _user = _user.copyWith(
       fullName: fullName.trim(),
       password: password,
@@ -233,9 +267,9 @@ class AppState extends ChangeNotifier {
       city: city.trim(),
     );
     notifyListeners();
-    _runSilently(() async {
-      final api = _api;
-      if (api == null || !api.client.hasToken) return;
+    final api = _api;
+    if (api == null || !api.client.hasToken) return true;
+    try {
       _user = await api.updateProfile(
         fullName: fullName,
         password: password,
@@ -244,78 +278,167 @@ class AppState extends ChangeNotifier {
         city: city,
       );
       notifyListeners();
-    });
+      return true;
+    } catch (e) {
+      debugPrint('updateProfileAsync failed: $e');
+      _user = previous;
+      notifyListeners();
+      return false;
+    }
   }
 
-  void updateProfilePhoto(String? assetPath) {
+  void updateProfile({
+    required String fullName,
+    required String password,
+    required String email,
+    required String phoneNumber,
+    required String city,
+  }) {
+    unawaited(
+      updateProfileAsync(
+        fullName: fullName,
+        password: password,
+        email: email,
+        phoneNumber: phoneNumber,
+        city: city,
+      ),
+    );
+  }
+
+  Future<bool> updateProfilePhotoAsync(String? assetPath) async {
+    final previous = _user;
     if (assetPath == null) {
       _user = _user.copyWith(clearAvatar: true);
     } else {
       _user = _user.copyWith(avatarAssetPath: assetPath);
     }
     notifyListeners();
-    _runSilently(() async {
-      final api = _api;
-      if (api == null || !api.client.hasToken) return;
+    final api = _api;
+    if (api == null || !api.client.hasToken) return true;
+    try {
       final uploadable = assetPath == null
           ? null
           : await MediaPickerHelper.toUploadableUrl(assetPath);
-      if (assetPath == null || uploadable != null) {
-        await api.updateProfileImage(uploadable);
+      if (assetPath != null && uploadable == null) return false;
+      _user = await api.updateProfileImage(uploadable);
+      // Update avatar on current user's posts already loaded in feed
+      _posts = _posts
+          .map((p) => p.authorId == _user.id
+              ? p.copyWith(authorAvatarUrl: _user.avatarAssetPath)
+              : p)
+          .toList();
+      notifyListeners();
+      return true;
+    } catch (e) {
+      debugPrint('updateProfilePhotoAsync failed: $e');
+      _user = previous;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  void updateProfilePhoto(String? assetPath) {
+    unawaited(updateProfilePhotoAsync(assetPath));
+  }
+
+  Future<bool> deleteAccountAsync() async {
+    final api = _api;
+    if (api != null && api.client.hasToken) {
+      try {
+        await api.deleteAccount();
+      } catch (e) {
+        debugPrint('deleteAccountAsync failed: $e');
+        return false;
       }
-    });
+    }
+    resetForLogout();
+    return true;
   }
 
   void toggleLikePost(String postId) {
+    unawaited(toggleLikePostAsync(postId));
+  }
+
+  Future<bool> toggleLikePostAsync(String postId) async {
+    final prevPosts = _posts;
     bool nextLiked = false;
     _posts = _posts.map((post) {
       if (post.id != postId) return post;
       nextLiked = !post.isLiked;
       return post.copyWith(
         isLiked: nextLiked,
-        likesCount: post.likesCount + (nextLiked ? 1 : -1),
+        likesCount: (post.likesCount + (nextLiked ? 1 : -1)).clamp(0, 999999),
       );
     }).toList();
     notifyListeners();
-    _runSilently(() async {
-      final api = _api;
-      if (api == null || !api.client.hasToken || !_isMongoId(postId)) return;
+    final api = _api;
+    if (api == null || !api.client.hasToken || !_isMongoId(postId)) {
+      return true;
+    }
+    try {
       await api.setPostReaction(
         postId: postId,
         reactionType: 'like',
         active: nextLiked,
       );
-    });
+      await refreshDashboardStats().catchError((_) {});
+      return true;
+    } catch (e) {
+      debugPrint('toggleLikePostAsync error: $e');
+      _posts = prevPosts;
+      notifyListeners();
+      return false;
+    }
   }
 
   void toggleApprovePost(String postId) {
+    unawaited(toggleApprovePostAsync(postId));
+  }
+
+  Future<bool> toggleApprovePostAsync(String postId) async {
+    final prevPosts = _posts;
+    final prevUser = _user;
     bool nextApproved = false;
+    bool isOwnPost = false;
     _posts = _posts.map((post) {
       if (post.id != postId) return post;
       nextApproved = !post.isApproved;
+      isOwnPost = post.authorId != null && post.authorId == _user.id;
       return post.copyWith(
         isApproved: nextApproved,
-        approvesCount: post.approvesCount + (nextApproved ? 1 : -1),
+        approvesCount:
+            (post.approvesCount + (nextApproved ? 1 : -1)).clamp(0, 999999),
       );
     }).toList();
-    final nextScore =
-        (_user.score + (nextApproved ? 1 : -1)).clamp(0, 999999);
-    _user = _user.copyWith(score: nextScore);
+    if (isOwnPost) {
+      _user = _user.copyWith(
+        score: (_user.score + (nextApproved ? 1 : -1)).clamp(0, 999999),
+      );
+    }
     notifyListeners();
-    _runSilently(() async {
-      final api = _api;
-      if (api == null || !api.client.hasToken || !_isMongoId(postId)) return;
-      final serverScore = await api.setPostReaction(
+    final api = _api;
+    if (api == null || !api.client.hasToken || !_isMongoId(postId)) {
+      return true;
+    }
+    try {
+      final res = await api.setPostReaction(
         postId: postId,
         reactionType: 'helpful',
         active: nextApproved,
       );
-      if (serverScore != null) {
-        _user = _user.copyWith(score: serverScore);
+      if (res.reputationScore != null) {
+        _user = _user.copyWith(score: res.reputationScore);
         notifyListeners();
       }
-      await refreshDashboardStats();
-    });
+      await refreshDashboardStats().catchError((_) {});
+      return true;
+    } catch (e) {
+      debugPrint('toggleApprovePostAsync error: $e');
+      _posts = prevPosts;
+      _user = prevUser;
+      notifyListeners();
+      return false;
+    }
   }
 
   void incrementSharePost(String postId) {
@@ -335,63 +458,125 @@ class AppState extends ChangeNotifier {
     required String postId,
     required String newDescription,
     String? newTag,
+    String? newLocation,
     String? newImagePath,
+    bool clearImage = false,
   }) {
+    unawaited(
+      editCommunityPostAsync(
+        postId: postId,
+        newDescription: newDescription,
+        newTag: newTag,
+        newLocation: newLocation,
+        newImagePath: newImagePath,
+        clearImage: clearImage,
+      ),
+    );
+  }
+
+  Future<bool> editCommunityPostAsync({
+    required String postId,
+    required String newDescription,
+    String? newTag,
+    String? newLocation,
+    String? newImagePath,
+    bool clearImage = false,
+  }) async {
+    final prevPosts = _posts;
     _posts = _posts.map((post) {
       if (post.id != postId) return post;
-      return CommunityPostModel(
-        id: post.id,
-        authorInitials: post.authorInitials,
-        authorName: post.authorName,
-        timeAgo: post.timeAgo,
-        location: post.location,
+      return post.copyWith(
         tag: newTag ?? post.tag,
+        location: newLocation?.trim().isNotEmpty == true
+            ? newLocation!.trim()
+            : post.location,
         description: newDescription.trim(),
-        imageAssetPath: newImagePath ?? post.imageAssetPath,
-        likesCount: post.likesCount,
-        approvesCount: post.approvesCount,
-        sharesCount: post.sharesCount,
-        isLiked: post.isLiked,
-        isApproved: post.isApproved,
-        isAiVerified: post.isAiVerified,
-        createdAt: post.createdAt,
+        imageAssetPath: newImagePath,
+        clearImage: clearImage,
       );
     }).toList();
     notifyListeners();
-    _runSilently(() async {
-      final api = _api;
-      if (api == null || !api.client.hasToken || !_isMongoId(postId)) return;
-      final uploadable = newImagePath == null
+    final api = _api;
+    if (api == null || !api.client.hasToken || !_isMongoId(postId)) {
+      return true;
+    }
+    try {
+      final uploadable = clearImage || newImagePath == null
           ? null
           : await MediaPickerHelper.toUploadableUrl(newImagePath);
-      await api.updatePost(
+      final updated = await api.updatePost(
         postId: postId,
         content: newDescription,
         hazardTag: newTag,
+        location: newLocation,
         mediaUrl: uploadable,
+        clearImage: clearImage,
       );
-    });
+      _posts = _posts.map((p) => p.id == postId ? updated : p).toList();
+      notifyListeners();
+      return true;
+    } catch (e) {
+      debugPrint('editCommunityPostAsync failed: $e');
+      _posts = prevPosts;
+      notifyListeners();
+      return false;
+    }
   }
 
   void deleteCommunityPost(String postId) {
+    unawaited(deleteCommunityPostAsync(postId));
+  }
+
+  Future<bool> deleteCommunityPostAsync(String postId) async {
+    final prevPosts = _posts;
+    final prevUser = _user;
     _posts = _posts.where((p) => p.id != postId).toList();
     _user = _user.copyWith(
       postsCount: (_user.postsCount - 1).clamp(0, 999999),
     );
     notifyListeners();
-    _runSilently(() async {
-      final api = _api;
-      if (api == null || !api.client.hasToken || !_isMongoId(postId)) return;
+    final api = _api;
+    if (api == null || !api.client.hasToken || !_isMongoId(postId)) {
+      return true;
+    }
+    try {
       await api.deletePost(postId);
-      await refreshDashboardStats();
-    });
+      await refreshDashboardStats().catchError((_) {});
+      return true;
+    } catch (e) {
+      debugPrint('deleteCommunityPostAsync failed: $e');
+      _posts = prevPosts;
+      _user = prevUser;
+      notifyListeners();
+      return false;
+    }
   }
 
   void addCommunityPost({
     required String topic,
     required String description,
     String? imageAssetPath,
+    String? locationOverride,
+    bool isAiVerified = false,
   }) {
+    unawaited(
+      addCommunityPostAsync(
+        topic: topic,
+        description: description,
+        imageAssetPath: imageAssetPath,
+        locationOverride: locationOverride,
+        isAiVerified: isAiVerified,
+      ),
+    );
+  }
+
+  Future<bool> addCommunityPostAsync({
+    required String topic,
+    required String description,
+    String? imageAssetPath,
+    String? locationOverride,
+    bool isAiVerified = false,
+  }) async {
     final normalizedTag = topic == 'Pothole Alert'
         ? 'Pothole'
         : topic == 'Speed Bump'
@@ -399,10 +584,15 @@ class AppState extends ChangeNotifier {
             : 'Others';
     final initials = _computeInitials(_user.fullName);
     final isDefaultName = _user.fullName == 'Your Name';
-    final cityName = _user.city.isEmpty ? 'Aswan' : _user.city;
+    final cityName = (locationOverride != null &&
+            locationOverride.trim().isNotEmpty)
+        ? locationOverride.trim()
+        : (_user.city.isEmpty ? 'Aswan' : _user.city);
     final now = DateTime.now();
     final newPost = CommunityPostModel(
       id: 'post_${now.millisecondsSinceEpoch}',
+      authorId: _user.id,
+      authorAvatarUrl: _user.avatarAssetPath,
       authorInitials: initials,
       authorName: isDefaultName ? 'Driver User' : _user.fullName,
       authorNameAr: isDefaultName ? 'سائق سلامة الطريق' : _user.fullName,
@@ -415,49 +605,40 @@ class AppState extends ChangeNotifier {
       likesCount: 0,
       approvesCount: 0,
       sharesCount: 0,
+      isAiVerified: isAiVerified,
       createdAt: now,
     );
     _posts = [newPost, ..._posts];
     _user = _user.copyWith(postsCount: _user.postsCount + 1);
     lastSubmittedRecordId = '#RS-${4821 + _posts.length}';
     lastSubmittedType = normalizedTag;
-    lastSubmittedLocation = 'Abbas Fareed St, Aswan';
+    lastSubmittedLocation = cityName;
     notifyListeners();
-    _runSilently(() async {
-      final api = _api;
-      if (api == null || !api.client.hasToken) return;
+
+    final api = _api;
+    if (api == null || !api.client.hasToken) return true;
+    try {
       final uploadable = await MediaPickerHelper.toUploadableUrl(imageAssetPath);
       final created = await api.createPost(
         content: description,
         topic: topic,
         location: cityName,
         mediaUrl: uploadable,
+        isAiVerified: isAiVerified,
       );
-      final merged = (created.imageAssetPath == null ||
-              created.imageAssetPath!.isEmpty) &&
-          imageAssetPath != null
-          ? CommunityPostModel(
-              id: created.id,
-              authorInitials: created.authorInitials,
-              authorName: created.authorName,
-              timeAgo: created.timeAgo,
-              location: created.location,
-              tag: created.tag,
-              description: created.description,
-              imageAssetPath: imageAssetPath,
-              likesCount: created.likesCount,
-              approvesCount: created.approvesCount,
-              sharesCount: created.sharesCount,
-              isLiked: created.isLiked,
-              isApproved: created.isApproved,
-              isAiVerified: created.isAiVerified,
-              createdAt: created.createdAt ?? now,
-            )
-          : created;
-      _posts = [merged, ..._posts.where((p) => p.id != newPost.id)];
+      _posts = [created, ..._posts.where((p) => p.id != newPost.id)];
       notifyListeners();
-      await refreshDashboardStats();
-    });
+      await refreshDashboardStats().catchError((_) {});
+      return true;
+    } catch (e) {
+      debugPrint('addCommunityPostAsync failed: $e');
+      _posts = _posts.where((p) => p.id != newPost.id).toList();
+      _user = _user.copyWith(
+        postsCount: (_user.postsCount - 1).clamp(0, 999999),
+      );
+      notifyListeners();
+      return false;
+    }
   }
 
   void submitHazardReport({
@@ -468,6 +649,26 @@ class AppState extends ChangeNotifier {
     double latitude = 24.0889,
     double longitude = 32.8998,
   }) {
+    unawaited(
+      submitHazardReportAsync(
+        hazardType: hazardType,
+        location: location,
+        description: description,
+        imageAssetPath: imageAssetPath,
+        latitude: latitude,
+        longitude: longitude,
+      ),
+    );
+  }
+
+  Future<bool> submitHazardReportAsync({
+    required String hazardType,
+    required String location,
+    required String description,
+    String? imageAssetPath,
+    double latitude = 24.0889,
+    double longitude = 32.8998,
+  }) async {
     final nextNumber = 4821 + _hazards.length;
     final newHazard = HazardModel(
       id: 'RS-$nextNumber',
@@ -477,8 +678,8 @@ class AppState extends ChangeNotifier {
       distanceTextAr: '95 م',
       location: location.trim(),
       confidencePercent: 92,
-      verificationSource: 'Community report · Pending review',
-      verificationSourceAr: 'بلاغ مجتمعي · قيد المراجعة',
+      verificationSource: 'Community report',
+      verificationSourceAr: 'بلاغ مجتمعي',
       resolutionStatus: 'Active · Unresolved',
       resolutionStatusAr: 'نشط · غير محلول',
       mapPosition: const Offset(0.42, 0.34),
@@ -495,9 +696,10 @@ class AppState extends ChangeNotifier {
     lastSubmittedType = hazardType;
     lastSubmittedLocation = location.trim();
     notifyListeners();
-    _runSilently(() async {
-      final api = _api;
-      if (api == null || !api.client.hasToken) return;
+
+    final api = _api;
+    if (api == null || !api.client.hasToken) return true;
+    try {
       final uploadable = await MediaPickerHelper.toUploadableUrl(imageAssetPath);
       await api.submitHazardReport(
         hazardType: hazardType,
@@ -507,18 +709,83 @@ class AppState extends ChangeNotifier {
         longitude: longitude,
         evidenceImageUrl: uploadable,
       );
-      final refreshed = await api.fetchHazards();
-      if (refreshed.isNotEmpty) {
-        _hazards = refreshed;
-        notifyListeners();
-      }
-    });
+      await refreshHazards();
+      return true;
+    } catch (e) {
+      debugPrint('submitHazardReportAsync failed: $e');
+      return false;
+    }
   }
 
   void addLiveDetectedHazard(HazardModel hazard) {
     _hazards = [hazard, ..._hazards];
     _recentDetections = [hazard, ..._recentDetections];
     notifyListeners();
+  }
+
+  void toggleFavoriteHazard(String hazardId) {
+    _hazards = _hazards.map((hazard) {
+      if (hazard.id != hazardId) return hazard;
+      return hazard.copyWith(isFavorite: !hazard.isFavorite);
+    }).toList();
+    notifyListeners();
+    _runSilently(() async {
+      final api = _api;
+      if (api == null || !api.client.hasToken || !_isMongoId(hazardId)) return;
+      await api.toggleFavoriteHazard(hazardId);
+    });
+  }
+
+  Future<void> saveRouteToHistoryAsync({
+    required double originLatitude,
+    required double originLongitude,
+    required double destinationLatitude,
+    required double destinationLongitude,
+    required int routeDistanceMeters,
+    required int estimatedDurationSeconds,
+    required String originLabel,
+    required String destinationLabel,
+    required String statusNote,
+    List<String> hazardIds = const [],
+  }) async {
+    final api = _api;
+    if (api == null || !api.client.hasToken) return;
+    try {
+      final saved = await api.saveUserRoute(
+        originLatitude: originLatitude,
+        originLongitude: originLongitude,
+        destinationLatitude: destinationLatitude,
+        destinationLongitude: destinationLongitude,
+        routeDistanceMeters: routeDistanceMeters,
+        estimatedDurationSeconds: estimatedDurationSeconds,
+        originLabel: originLabel,
+        destinationLabel: destinationLabel,
+        statusNote: statusNote,
+        hazardIds: hazardIds,
+      );
+      _recentPlaces = [
+        saved,
+        ..._recentPlaces.where((r) => r.id != saved.id),
+      ];
+      notifyListeners();
+    } catch (e) {
+      debugPrint('saveRouteToHistoryAsync skipped: $e');
+    }
+  }
+
+  Future<void> deleteRouteFromHistoryAsync(String routeId) async {
+    final prev = _recentPlaces;
+    _recentPlaces = _recentPlaces.where((r) => r.id != routeId).toList();
+    notifyListeners();
+    final api = _api;
+    if (api == null || !api.client.hasToken || !_isMongoId(routeId)) return;
+    try {
+      await api.deleteUserRoute(routeId);
+    } catch (e) {
+      debugPrint('deleteRouteFromHistoryAsync failed: $e');
+      _recentPlaces = prev;
+      notifyListeners();
+    }
   }
 
   void toggleConfirmHazard(String hazardId) {
@@ -577,9 +844,86 @@ class AppState extends ChangeNotifier {
   void resetForLogout() {
     unawaited(FcmService.unregister(_api));
     _api?.client.clearToken();
+    _user = _repository.getInitialUser();
+    _posts = _repository.getCommunityPosts();
+    _hazards = _repository.getHazards();
+    _recentDetections = _repository.getDashboardRecentDetections();
     _notifications = [];
+    _recentPlaces = _repository.getRecentPlaces();
+    _isSyncing = false;
+    _lastSyncError = null;
     _currentTabIndex = 0;
     notifyListeners();
+  }
+
+  Future<void> refreshCommunityFeed() async {
+    final api = _api;
+    if (api == null || !api.client.hasToken) return;
+    try {
+      _posts = await api.fetchPosts();
+      _lastSyncError = null;
+      notifyListeners();
+    } catch (e) {
+      _lastSyncError = e.toString();
+      debugPrint('refreshCommunityFeed failed: $e');
+    }
+  }
+
+  Future<void> refreshHazards({double? lat, double? lng}) async {
+    final api = _api;
+    if (api == null || !api.client.hasToken) return;
+    try {
+      final fetched = await api.fetchHazards();
+      _hazards = fetched;
+      _lastSyncError = null;
+      notifyListeners();
+    } catch (e) {
+      _lastSyncError = e.toString();
+      debugPrint('refreshHazards failed: $e');
+    }
+  }
+
+  Future<void> refreshFavorites() async {
+    final api = _api;
+    if (api == null || !api.client.hasToken) return;
+    await Future.wait([
+      refreshCommunityFeed(),
+      refreshHazards(),
+    ]);
+  }
+
+  Future<void> refreshRecentRoutes() async {
+    final api = _api;
+    if (api == null || !api.client.hasToken) return;
+    try {
+      _recentPlaces = await api.fetchRecentRoutes();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('refreshRecentRoutes failed: $e');
+    }
+  }
+
+  Future<void> refreshNotifications() async {
+    final api = _api;
+    if (api == null || !api.client.hasToken) return;
+    try {
+      _notifications = await api.fetchNotifications();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('refreshNotifications failed: $e');
+    }
+  }
+
+  Future<void> refreshDashboardData() async {
+    final api = _api;
+    if (api == null || !api.client.hasToken) return;
+    await Future.wait([
+      refreshDashboardStats().catchError((_) {}),
+      api.fetchRecentDetections().then((list) {
+        _recentDetections = list;
+        notifyListeners();
+      }).catchError((_) {}),
+    ]);
   }
 
   // ---------------- Background MongoDB sync helpers ----------------
@@ -601,6 +945,7 @@ class AppState extends ChangeNotifier {
       final api = _api;
       if (api == null || identifier.isEmpty || password.isEmpty) return;
       _user = await api.login(identifier: identifier, password: password);
+      _prepareLiveAuthenticatedSession(api);
       await _hydrateAuthenticatedData();
     });
   }
@@ -624,6 +969,7 @@ class AppState extends ChangeNotifier {
         dateOfBirth: dateOfBirth,
         city: city,
       );
+      _prepareLiveAuthenticatedSession(api);
       await _hydrateAuthenticatedData();
     });
   }
@@ -651,52 +997,45 @@ class AppState extends ChangeNotifier {
   Future<void> _hydrateAuthenticatedData() async {
     final api = _api;
     if (api == null || !api.client.hasToken) return;
+    _isSyncing = true;
+    notifyListeners();
+
     unawaited(
       FcmService.initAndRegister(
         api: api,
-        onNotificationReceived: () {
-          _runSilently(() async {
-            _notifications = await api.fetchNotifications();
-            notifyListeners();
-          });
-        },
+        onNotificationReceived: () => unawaited(refreshNotifications()),
       ),
     );
-    final results = await Future.wait([
-      api.fetchHazards(),
-      api.fetchPosts(),
-      api.fetchNotifications(),
-      api.fetchRecentDetections(),
-      api.fetchRecentRoutes(),
-      api.fetchProfileStats(),
+
+    final errors = <String>[];
+    await Future.wait([
+      api.fetchHazards().then((v) => _hazards = v).catchError((Object e) {
+        errors.add('hazards: $e');
+        return <HazardModel>[];
+      }),
+      api.fetchPosts().then((v) => _posts = v).catchError((Object e) {
+        errors.add('posts: $e');
+        return <CommunityPostModel>[];
+      }),
+      api.fetchNotifications().then((v) => _notifications = v).catchError((Object e) {
+        errors.add('notifications: $e');
+        return <NotificationModel>[];
+      }),
+      api.fetchRecentDetections().then((v) => _recentDetections = v).catchError((Object e) {
+        errors.add('detections: $e');
+        return <HazardModel>[];
+      }),
+      api.fetchRecentRoutes().then((v) => _recentPlaces = v).catchError((Object e) {
+        errors.add('routes: $e');
+        return <RoutePlaceModel>[];
+      }),
+      refreshDashboardStats().catchError((Object e) {
+        errors.add('stats: $e');
+      }),
     ]);
-    final hazards = results[0] as List<HazardModel>;
-    final posts = results[1] as List<CommunityPostModel>;
-    final notifications = results[2] as List<NotificationModel>;
-    final detections = results[3] as List<HazardModel>;
-    final routes = results[4] as List<RoutePlaceModel>;
-    final stats = results[5] as Map<String, dynamic>;
 
-    if (hazards.isNotEmpty) _hazards = hazards;
-    if (posts.isNotEmpty) _posts = posts;
-    // Always bind notifications & recent detections strictly to MongoDB (no mock leaks).
-    _notifications = notifications;
-    _recentDetections = detections;
-    if (routes.isNotEmpty) _recentPlaces = routes;
-
-    final likes = (stats['likesCount'] as num?)?.toInt() ?? 0;
-    final likesLabel = likes >= 1000
-        ? '${(likes / 1000).toStringAsFixed(1)}k'
-        : '$likes';
-    _user = _user.copyWith(
-      score: (stats['reputationScore'] as num?)?.toInt() ?? _user.score,
-      postsCount: (stats['postsCount'] as num?)?.toInt() ?? 0,
-      likesLabel: likesLabel,
-      approvedCount: (stats['approvedCount'] as num?)?.toInt() ?? 0,
-      monthlyVerified: (stats['monthlyVerified'] as num?)?.toInt() ?? 0,
-      monthlyProgress:
-          (stats['monthlyProgress'] as num?)?.toDouble() ?? 0.0,
-    );
+    _isSyncing = false;
+    _lastSyncError = errors.isEmpty ? null : errors.join(' | ');
     notifyListeners();
   }
 

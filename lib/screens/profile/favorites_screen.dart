@@ -8,8 +8,28 @@ import 'package:road_safety_app/theme/app_text_styles.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
 import 'package:road_safety_app/widgets/road_safety_app_bar.dart';
 
-class FavoritesScreen extends StatelessWidget {
+class FavoritesScreen extends StatefulWidget {
   const FavoritesScreen({super.key});
+
+  @override
+  State<FavoritesScreen> createState() => _FavoritesScreenState();
+}
+
+class _FavoritesScreenState extends State<FavoritesScreen> {
+  bool _requested = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_requested) {
+      _requested = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          AppStateScope.of(context).refreshFavorites();
+        }
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -30,39 +50,50 @@ class FavoritesScreen extends StatelessWidget {
               titleColor: AppColors.titleGold,
             ),
             Expanded(
-              child: totalCount == 0
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.favorite_border_rounded,
-                              size: 46,
-                              color: AppColors.mutedSlate,
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              AppStrings.byBool(
-                                ar,
-                                'No saved reports yet',
-                                'لا توجد بلاغات محفوظة بعد',
+              child: RefreshIndicator(
+                onRefresh: () => appState.refreshFavorites(),
+                child: totalCount == 0
+                    ? ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        children: [
+                          SizedBox(
+                            height: MediaQuery.of(context).size.height * 0.5,
+                            child: Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.favorite_border_rounded,
+                                      size: 46,
+                                      color: AppColors.mutedSlate,
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Text(
+                                      AppStrings.byBool(
+                                        ar,
+                                        'No saved reports yet',
+                                        'لا توجد بلاغات محفوظة بعد',
+                                      ),
+                                      style: AppTextStyles.cardTitle.copyWith(
+                                        color: isDark
+                                            ? AppColors.white
+                                            : AppColors.darkInk,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                              style: AppTextStyles.cardTitle.copyWith(
-                                color: isDark
-                                    ? AppColors.white
-                                    : AppColors.darkInk,
-                              ),
                             ),
-                          ],
-                        ),
-                      ),
-                    )
-                  : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
-                      itemCount: totalCount,
-                      separatorBuilder: (_, _) => const SizedBox(height: 18),
+                          ),
+                        ],
+                      )
+                    : ListView.separated(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
+                        itemCount: totalCount,
+                        separatorBuilder: (_, _) => const SizedBox(height: 18),
                       itemBuilder: (context, index) {
                         if (index < favoritePosts.length) {
                           final post = favoritePosts[index];
@@ -207,6 +238,7 @@ class FavoritesScreen extends StatelessWidget {
                         );
                       },
                     ),
+              ),
             ),
           ],
         ),

@@ -42,25 +42,35 @@ class SettingsScreen extends StatelessWidget {
     );
 
     if (confirmed == true && context.mounted) {
+      final ok = await AppStateScope.of(context).deleteAccountAsync();
+      if (!context.mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
+            backgroundColor: ok ? AppColors.verifiedGreen : AppColors.accentRed,
             content: Text(
-              AppStrings.byBool(
-                ar,
-                '$title completed (simulated).',
-                'تم تنفيذ $title (محاكاة).',
-              ),
+              ok
+                  ? AppStrings.byBool(
+                      ar,
+                      'Account deleted permanently.',
+                      'تم حذف الحساب نهائيًا.',
+                    )
+                  : AppStrings.byBool(
+                      ar,
+                      'Failed to delete account. Please try again.',
+                      'فشل حذف الحساب. حاول مرة أخرى.',
+                    ),
             ),
           ),
         );
-      AppStateScope.of(context).resetForLogout();
-      Navigator.pushNamedAndRemoveUntil(
-        context,
-        AppRoutes.welcome,
-        (_) => false,
-      );
+      if (ok) {
+        Navigator.pushNamedAndRemoveUntil(
+          context,
+          AppRoutes.welcome,
+          (_) => false,
+        );
+      }
     }
   }
 
@@ -219,8 +229,8 @@ class SettingsScreen extends StatelessWidget {
                         ),
                         message: AppStrings.byBool(
                           ar,
-                          'This will permanently delete your account mock profile data from this session',
-                          'سيتم حذف بيانات الحساب التجريبي نهائيًا من هذه الجلسة.',
+                          'This will permanently delete your account and all posts from the database.',
+                          'سيتم حذف حسابك وجميع منشوراتك نهائيًا من قاعدة البيانات.',
                         ),
                         actionLabel: AppStrings.byBool(ar, 'Delete', 'حذف'),
                         isPermanent: true,

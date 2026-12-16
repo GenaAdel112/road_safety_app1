@@ -19,8 +19,11 @@ class DashboardScreen extends StatelessWidget {
     final detections = appState.recentDetections;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+    return RefreshIndicator(
+      onRefresh: () => appState.refreshDashboardData(),
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -222,20 +225,26 @@ class DashboardScreen extends StatelessWidget {
                   _TelemetryRow(
                     label: AppStrings.byBool(
                       ar,
-                      'Simulated speed',
-                      'السرعة المحاكاة',
+                      'AI Model',
+                      'نموذج الذكاء',
                     ),
-                    value: AppStrings.byBool(ar, '38 km/h', '38 كم/س'),
+                    value: detections.isNotEmpty
+                        ? (detections.first.modelName ?? 'YOLO11n')
+                        : AppStrings.byBool(ar, 'YOLO11n (Map only)', 'YOLO11n (الخريطة فقط)'),
                   ),
                   const SizedBox(height: 4),
                   _TelemetryRow(
                     label: AppStrings.byBool(ar, 'Scan distance', 'مسافة المسح'),
-                    value: AppStrings.byBool(ar, '24 m', '24 م'),
+                    value: detections.isNotEmpty
+                        ? detections.first.localizedDistance(ar)
+                        : '--',
                   ),
                   const SizedBox(height: 4),
                   _TelemetryRow(
                     label: AppStrings.byBool(ar, 'Last detection', 'آخر رصد'),
-                    value: AppStrings.byBool(ar, 'Pothole', 'حفرة'),
+                    value: detections.isNotEmpty
+                        ? detections.first.localizedType(ar)
+                        : AppStrings.byBool(ar, 'None yet', 'لا يوجد بعد'),
                   ),
                 ],
               ),
@@ -316,6 +325,7 @@ class DashboardScreen extends StatelessWidget {
             },
           ),
         ],
+      ),
       ),
     );
   }

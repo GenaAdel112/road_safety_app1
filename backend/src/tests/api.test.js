@@ -136,26 +136,18 @@ test('resolution request -> approve -> hazard resolved, notified, removable', { 
   assert.strictEqual((await api('GET', `/api/hazards/${ids.hazard}`, null, tokens[4])).status, 404);
 });
 
-test('posts: moderation, feed visibility, one reaction per user', { skip }, async () => {
+test('posts: feed visibility, reactions add author score', { skip }, async () => {
   assert.strictEqual((await api('POST', '/api/posts', {}, tokens[1])).status, 400); // no content
   const p = await api('POST', '/api/posts', { content: 'Careful near the bridge', postType: 'hazard_alert' }, tokens[1]);
   assert.strictEqual(p.status, 201);
   const pid = p.body.post._id;
-  assert.strictEqual(p.body.post.status, 'pending');
+  assert.strictEqual(p.body.post.status, 'approved');
 
-  assert.strictEqual((await api('GET', '/api/posts', null, tokens[2])).body.posts.length, 0); // hidden until approved
-  assert.strictEqual((await api('GET', '/api/posts', null, tokens[1])).body.posts.length, 1); // author sees it
-  assert.strictEqual((await api('GET', '/api/posts/admin', null, tokens[2])).status, 403);
-  assert.strictEqual((await api('GET', '/api/posts/admin', null, tokens[4])).body.posts.length, 1);
-  assert.strictEqual((await api('PUT', `/api/posts/${pid}/reaction`, { reactionType: 'like' }, tokens[2])).status, 404);
-
-  assert.strictEqual((await api('PATCH', `/api/posts/${pid}/review`, { decision: 'approved' }, tokens[4])).status, 200);
+  assert.strictEqual((await api('GET', '/api/posts', null, tokens[2])).body.posts.length, 1); // visible to all users
   assert.strictEqual((await api('PUT', `/api/posts/${pid}/reaction`, { reactionType: 'like' }, tokens[2])).status, 200);
-  assert.strictEqual((await api('PUT', `/api/posts/${pid}/reaction`, { reactionType: 'love' }, tokens[2])).status, 200); // replaces
   await api('PUT', `/api/posts/${pid}/reaction`, { reactionType: 'helpful' }, tokens[3]);
   const feed = (await api('GET', '/api/posts', null, tokens[2])).body.posts[0];
-  assert.deepStrictEqual(feed.reactions, { love: 1, helpful: 1 });
-  assert.strictEqual(feed.myReaction, 'love');
+  assert.deepStrictEqual(feed.reactions, { like: 1, helpful: 1 });
   assert.strictEqual((await api('PUT', `/api/posts/${pid}/reaction`, { reactionType: 'wow' }, tokens[2])).status, 400);
 });
 

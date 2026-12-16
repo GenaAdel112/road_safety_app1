@@ -8,6 +8,12 @@ class RoutePlaceModel {
     this.subtitleAr,
     this.statusNote,
     this.statusNoteAr,
+    this.originLatitude,
+    this.originLongitude,
+    this.destinationLatitude,
+    this.destinationLongitude,
+    this.distanceMeters,
+    this.durationSeconds,
   });
 
   final String id;
@@ -17,6 +23,12 @@ class RoutePlaceModel {
   final String? subtitleAr;
   final String? statusNote;
   final String? statusNoteAr;
+  final double? originLatitude;
+  final double? originLongitude;
+  final double? destinationLatitude;
+  final double? destinationLongitude;
+  final int? distanceMeters;
+  final int? durationSeconds;
 
   String localizedTitle(bool ar) => ar ? (titleAr ?? title) : title;
   String localizedSubtitle(bool ar) => ar ? (subtitleAr ?? subtitle) : subtitle;

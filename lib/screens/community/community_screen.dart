@@ -189,229 +189,417 @@ class _CommunityScreenState extends State<CommunityScreen> {
           ),
           const SizedBox(height: 12),
           Expanded(
-            child: posts.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.search_off_rounded,
-                            size: 46,
-                            color: AppColors.mutedSlate,
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            AppStrings.byBool(
-                              ar,
-                              'No matching community updates',
-                              'لا توجد تحديثات مطابقة',
-                            ),
-                            style: AppTextStyles.cardTitle.copyWith(
-                              color: isDark
-                                  ? AppColors.white
-                                  : AppColors.darkInk,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            AppStrings.byBool(
-                              ar,
-                              'Try another keyword or reset your filter.',
-                              'جرّب كلمة بحث أخرى أو غيّر التصنيف.',
-                            ),
-                            style: AppTextStyles.bodySmall,
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                    itemCount: posts.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 12),
-                    itemBuilder: (context, index) {
-                      final post = posts[index];
-                      return CommunityPostCard(
-                        post: post,
-                        onLikeTap: () => appState.toggleLikePost(post.id),
-                        onApproveTap: () =>
-                            appState.toggleApprovePost(post.id),
-                        onShareTap: () => CommunityShareSheet.show(
-                          context,
-                          postId: post.id,
-                          postDescription: ar
-                              ? (post.descriptionAr ?? post.description)
-                              : post.description,
-                        ),
-                        onImageTap: () => Navigator.pushNamed(
-                          context,
-                          AppRoutes.liveDetection,
-                        ),
-                        onEditTap: () async {
-                          final controller =
-                              TextEditingController(text: post.description);
-                          String selectedTag = post.tag;
-                          String? pickedImage = post.imageAssetPath;
-                          final saved = await showDialog<bool>(
-                            context: context,
-                            builder: (ctx) => StatefulBuilder(
-                              builder: (ctx, setDialogState) => AlertDialog(
-                                title: Text(ar ? 'تعديل المنشور' : 'Edit Post'),
-                                content: SingleChildScrollView(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      DropdownButtonFormField<String>(
-                                        initialValue: const [
-                                          'Pothole',
-                                          'Speed bump',
-                                          'Others',
-                                        ].contains(selectedTag)
-                                            ? selectedTag
-                                            : 'Others',
-                                        items: const [
-                                          DropdownMenuItem(
-                                            value: 'Pothole',
-                                            child: Text('Pothole'),
-                                          ),
-                                          DropdownMenuItem(
-                                            value: 'Speed bump',
-                                            child: Text('Speed bump'),
-                                          ),
-                                          DropdownMenuItem(
-                                            value: 'Others',
-                                            child: Text('Others'),
-                                          ),
-                                        ],
-                                        onChanged: (v) {
-                                          if (v != null) {
-                                            setDialogState(
-                                                () => selectedTag = v);
-                                          }
-                                        },
-                                      ),
-                                      const SizedBox(height: 10),
-                                      TextField(
-                                        controller: controller,
-                                        maxLines: 3,
-                                        decoration: InputDecoration(
-                                          hintText: ar
-                                              ? 'اكتب التحديث الجديد...'
-                                              : 'Enter updated post text...',
-                                        ),
-                                      ),
-                                      const SizedBox(height: 10),
-                                      if (pickedImage != null &&
-                                          pickedImage!.isNotEmpty)
-                                        ClipRRect(
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                          child: AppAssetImage(
-                                            assetPath: pickedImage!,
-                                            height: 110,
-                                            width: double.infinity,
-                                            fit: BoxFit.cover,
-                                          ),
-                                        ),
-                                      const SizedBox(height: 8),
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: OutlinedButton.icon(
-                                              onPressed: () async {
-                                                final p =
-                                                    await MediaPickerHelper
-                                                        .pickFromCamera();
-                                                if (p != null) {
-                                                  setDialogState(
-                                                      () => pickedImage = p);
-                                                }
-                                              },
-                                              icon: const Icon(
-                                                  Icons.photo_camera_outlined,
-                                                  size: 18),
-                                              label: Text(
-                                                  ar ? 'كاميرا' : 'Camera'),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Expanded(
-                                            child: OutlinedButton.icon(
-                                              onPressed: () async {
-                                                final p =
-                                                    await MediaPickerHelper
-                                                        .pickFromGallery();
-                                                if (p != null) {
-                                                  setDialogState(
-                                                      () => pickedImage = p);
-                                                }
-                                              },
-                                              icon: const Icon(
-                                                  Icons.photo_library_outlined,
-                                                  size: 18),
-                                              label: Text(
-                                                  ar ? 'المعرض' : 'Gallery'),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
+            child: RefreshIndicator(
+              onRefresh: () => appState.refreshCommunityFeed(),
+              child: posts.isEmpty
+                  ? ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: [
+                        SizedBox(
+                          height: MediaQuery.of(context).size.height * 0.45,
+                          child: Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (appState.isSyncing)
+                                    const CircularProgressIndicator()
+                                  else
+                                    const Icon(
+                                      Icons.forum_outlined,
+                                      size: 46,
+                                      color: AppColors.mutedSlate,
+                                    ),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    appState.isSyncing
+                                        ? AppStrings.byBool(
+                                            ar,
+                                            'Loading posts from MongoDB...',
+                                            'جاري تحميل المنشورات من قاعدة البيانات...',
+                                          )
+                                        : (_searchQuery.trim().isNotEmpty
+                                            ? AppStrings.byBool(
+                                                ar,
+                                                'No matching community updates',
+                                                'لا توجد تحديثات مطابقة',
+                                              )
+                                            : AppStrings.byBool(
+                                                ar,
+                                                'No community posts yet',
+                                                'لا توجد منشورات بعد',
+                                              )),
+                                    style: AppTextStyles.cardTitle.copyWith(
+                                      color: isDark
+                                          ? AppColors.white
+                                          : AppColors.darkInk,
+                                    ),
                                   ),
-                                ),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(ctx, false),
-                                    child: Text(ar ? 'إلغاء' : 'Cancel'),
-                                  ),
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(ctx, true),
-                                    child: Text(ar ? 'حفظ' : 'Save'),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    appState.lastSyncError != null
+                                        ? AppStrings.byBool(
+                                            ar,
+                                            'Pull down to retry connecting to MongoDB.',
+                                            'اسحب للأسفل لإعادة الاتصال بقاعدة البيانات.',
+                                          )
+                                        : AppStrings.byBool(
+                                            ar,
+                                            'Be the first to share a road update or pull to refresh.',
+                                            'كن أول من يشارك تحديثًا للطريق أو اسحب للتحديث.',
+                                          ),
+                                    textAlign: TextAlign.center,
+                                    style: AppTextStyles.bodySmall,
                                   ),
                                 ],
                               ),
                             ),
-                          );
-                          if (saved == true &&
-                              controller.text.trim().isNotEmpty) {
-                            appState.editCommunityPost(
-                              postId: post.id,
-                              newDescription: controller.text,
-                              newTag: selectedTag,
-                              newImagePath: pickedImage,
-                            );
-                          }
-                        },
-                        onDeleteTap: () async {
-                          final confirm = await showDialog<bool>(
-                            context: context,
-                            builder: (ctx) => AlertDialog(
-                              title: Text(ar ? 'حذف المنشور' : 'Delete Post'),
-                              content: Text(
-                                ar
-                                    ? 'هل أنت متأكد من حذف هذا المنشور؟'
-                                    : 'Are you sure you want to delete this post?',
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(ctx, false),
-                                  child: Text(ar ? 'إلغاء' : 'Cancel'),
-                                ),
-                                TextButton(
-                                  onPressed: () => Navigator.pop(ctx, true),
-                                  child: Text(ar ? 'حذف' : 'Delete'),
-                                ),
-                              ],
-                            ),
-                          );
-                          if (confirm == true) {
-                            appState.deleteCommunityPost(post.id);
-                          }
-                        },
-                      );
-                    },
-                  ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : ListView.separated(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                      itemCount: posts.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 12),
+                      itemBuilder: (context, index) {
+                        final post = posts[index];
+                        final isMine = !appState.isAuthenticated ||
+                            (appState.user.id.isNotEmpty &&
+                                post.authorId == appState.user.id);
+                        return CommunityPostCard(
+                          post: post,
+                          onLikeTap: () async {
+                            final ok =
+                                await appState.toggleLikePostAsync(post.id);
+                            if (!ok && context.mounted) {
+                              ScaffoldMessenger.of(context)
+                                ..hideCurrentSnackBar()
+                                ..showSnackBar(
+                                  SnackBar(
+                                    backgroundColor: AppColors.accentRed,
+                                    content: Text(
+                                      ar
+                                          ? 'تعذر حفظ الإعجاب في قاعدة البيانات'
+                                          : 'Failed to save like to database',
+                                    ),
+                                  ),
+                                );
+                            }
+                          },
+                          onApproveTap: () async {
+                            final ok =
+                                await appState.toggleApprovePostAsync(post.id);
+                            if (!ok && context.mounted) {
+                              ScaffoldMessenger.of(context)
+                                ..hideCurrentSnackBar()
+                                ..showSnackBar(
+                                  SnackBar(
+                                    backgroundColor: AppColors.accentRed,
+                                    content: Text(
+                                      ar
+                                          ? 'تعذر حفظ التقييم في قاعدة البيانات'
+                                          : 'Failed to save score reaction',
+                                    ),
+                                  ),
+                                );
+                            }
+                          },
+                          onShareTap: () => CommunityShareSheet.show(
+                            context,
+                            postId: post.id,
+                            postDescription: ar
+                                ? (post.descriptionAr ?? post.description)
+                                : post.description,
+                          ),
+                          onImageTap: () => Navigator.pushNamed(
+                            context,
+                            AppRoutes.liveDetection,
+                          ),
+                          onEditTap: !isMine
+                              ? null
+                              : () async {
+                                  final controller = TextEditingController(
+                                      text: post.description);
+                                  final locController = TextEditingController(
+                                      text: post.location);
+                                  String selectedTag = post.tag;
+                                  String? pickedImage = post.imageAssetPath;
+                                  bool clearImage = false;
+                                  final saved = await showDialog<bool>(
+                                    context: context,
+                                    builder: (ctx) => StatefulBuilder(
+                                      builder: (ctx, setDialogState) =>
+                                          AlertDialog(
+                                        title: Text(ar
+                                            ? 'تعديل المنشور'
+                                            : 'Edit Post'),
+                                        content: SingleChildScrollView(
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              DropdownButtonFormField<String>(
+                                                initialValue: const [
+                                                  'Pothole',
+                                                  'Speed bump',
+                                                  'Others',
+                                                ].contains(selectedTag)
+                                                    ? selectedTag
+                                                    : 'Others',
+                                                decoration: InputDecoration(
+                                                  labelText: ar
+                                                      ? 'نوع الخطر'
+                                                      : 'Hazard Type',
+                                                ),
+                                                items: const [
+                                                  DropdownMenuItem(
+                                                    value: 'Pothole',
+                                                    child: Text('Pothole'),
+                                                  ),
+                                                  DropdownMenuItem(
+                                                    value: 'Speed bump',
+                                                    child: Text('Speed bump'),
+                                                  ),
+                                                  DropdownMenuItem(
+                                                    value: 'Others',
+                                                    child: Text('Others'),
+                                                  ),
+                                                ],
+                                                onChanged: (v) {
+                                                  if (v != null) {
+                                                    setDialogState(
+                                                        () => selectedTag = v);
+                                                  }
+                                                },
+                                              ),
+                                              const SizedBox(height: 10),
+                                              TextField(
+                                                controller: locController,
+                                                decoration: InputDecoration(
+                                                  labelText: ar
+                                                      ? 'الموقع'
+                                                      : 'Location',
+                                                ),
+                                              ),
+                                              const SizedBox(height: 10),
+                                              TextField(
+                                                controller: controller,
+                                                maxLines: 3,
+                                                decoration: InputDecoration(
+                                                  labelText: ar
+                                                      ? 'التفاصيل'
+                                                      : 'Description',
+                                                  hintText: ar
+                                                      ? 'اكتب التحديث الجديد...'
+                                                      : 'Enter updated post text...',
+                                                ),
+                                              ),
+                                              const SizedBox(height: 10),
+                                              if (!clearImage &&
+                                                  pickedImage != null &&
+                                                  pickedImage!.isNotEmpty)
+                                                Stack(
+                                                  children: [
+                                                    ClipRRect(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              8),
+                                                      child: AppAssetImage(
+                                                        assetPath: pickedImage!,
+                                                        height: 110,
+                                                        width: double.infinity,
+                                                        fit: BoxFit.cover,
+                                                      ),
+                                                    ),
+                                                    Positioned(
+                                                      top: 4,
+                                                      right: 4,
+                                                      child: CircleAvatar(
+                                                        radius: 13,
+                                                        backgroundColor:
+                                                            Colors.black54,
+                                                        child: IconButton(
+                                                          padding:
+                                                              EdgeInsets.zero,
+                                                          iconSize: 15,
+                                                          onPressed: () {
+                                                            setDialogState(() {
+                                                              pickedImage =
+                                                                  null;
+                                                              clearImage = true;
+                                                            });
+                                                          },
+                                                          icon: const Icon(
+                                                            Icons.close,
+                                                            color: Colors.white,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              const SizedBox(height: 8),
+                                              Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: OutlinedButton.icon(
+                                                      onPressed: () async {
+                                                        final p =
+                                                            await MediaPickerHelper
+                                                                .pickFromCamera();
+                                                        if (p != null) {
+                                                          setDialogState(() {
+                                                            pickedImage = p;
+                                                            clearImage = false;
+                                                          });
+                                                        }
+                                                      },
+                                                      icon: const Icon(
+                                                        Icons
+                                                            .photo_camera_outlined,
+                                                        size: 18,
+                                                      ),
+                                                      label: Text(ar
+                                                          ? 'كاميرا'
+                                                          : 'Camera'),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Expanded(
+                                                    child: OutlinedButton.icon(
+                                                      onPressed: () async {
+                                                        final p =
+                                                            await MediaPickerHelper
+                                                                .pickFromGallery();
+                                                        if (p != null) {
+                                                          setDialogState(() {
+                                                            pickedImage = p;
+                                                            clearImage = false;
+                                                          });
+                                                        }
+                                                      },
+                                                      icon: const Icon(
+                                                        Icons
+                                                            .photo_library_outlined,
+                                                        size: 18,
+                                                      ),
+                                                      label: Text(ar
+                                                          ? 'المعرض'
+                                                          : 'Gallery'),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, false),
+                                            child: Text(ar ? 'إلغاء' : 'Cancel'),
+                                          ),
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, true),
+                                            child: Text(ar ? 'حفظ' : 'Save'),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                  if (saved == true &&
+                                      controller.text.trim().isNotEmpty) {
+                                    final ok =
+                                        await appState.editCommunityPostAsync(
+                                      postId: post.id,
+                                      newDescription: controller.text,
+                                      newTag: selectedTag,
+                                      newLocation: locController.text,
+                                      newImagePath: pickedImage,
+                                      clearImage: clearImage,
+                                    );
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context)
+                                        ..hideCurrentSnackBar()
+                                        ..showSnackBar(
+                                          SnackBar(
+                                            backgroundColor: ok
+                                                ? AppColors.verifiedGreen
+                                                : AppColors.accentRed,
+                                            content: Text(
+                                              ok
+                                                  ? (ar
+                                                      ? 'تم تعديل المنشور وحفظه بنجاح!'
+                                                      : 'Post updated successfully!')
+                                                  : (ar
+                                                      ? 'فشل تعديل المنشور. حاول مرة أخرى.'
+                                                      : 'Failed to update post. Please try again.'),
+                                            ),
+                                          ),
+                                        );
+                                    }
+                                  }
+                                },
+                          onDeleteTap: !isMine
+                              ? null
+                              : () async {
+                                  final confirm = await showDialog<bool>(
+                                    context: context,
+                                    builder: (ctx) => AlertDialog(
+                                      title: Text(ar
+                                          ? 'حذف المنشور'
+                                          : 'Delete Post'),
+                                      content: Text(
+                                        ar
+                                            ? 'هل أنت متأكد من حذف هذا المنشور؟'
+                                            : 'Are you sure you want to delete this post?',
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.pop(ctx, false),
+                                          child: Text(ar ? 'إلغاء' : 'Cancel'),
+                                        ),
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.pop(ctx, true),
+                                          child: Text(ar ? 'حذف' : 'Delete'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (confirm == true) {
+                                    final ok = await appState
+                                        .deleteCommunityPostAsync(post.id);
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context)
+                                        ..hideCurrentSnackBar()
+                                        ..showSnackBar(
+                                          SnackBar(
+                                            backgroundColor: ok
+                                                ? AppColors.verifiedGreen
+                                                : AppColors.accentRed,
+                                            content: Text(
+                                              ok
+                                                  ? (ar
+                                                      ? 'تم حذف المنشور بنجاح!'
+                                                      : 'Post deleted successfully!')
+                                                  : (ar
+                                                      ? 'فشل حذف المنشور.'
+                                                      : 'Failed to delete post.'),
+                                            ),
+                                          ),
+                                        );
+                                    }
+                                  }
+                                },
+                        );
+                      },
+                    ),
+            ),
           ),
         ],
       ),

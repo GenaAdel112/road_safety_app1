@@ -127,7 +127,7 @@ class _ReportHazardScreenState extends State<ReportHazardScreen> {
     } catch (_) {}
 
     if (!mounted) return;
-    AppStateScope.of(context).submitHazardReport(
+    final ok = await AppStateScope.of(context).submitHazardReportAsync(
       hazardType: _selectedType,
       location: _locationController.text,
       description: _descriptionController.text,
@@ -135,7 +135,25 @@ class _ReportHazardScreenState extends State<ReportHazardScreen> {
       latitude: lat,
       longitude: lng,
     );
-    Navigator.pushReplacementNamed(context, AppRoutes.postSubmitted);
+    if (!mounted) return;
+    if (ok) {
+      Navigator.pushReplacementNamed(context, AppRoutes.postSubmitted);
+    } else {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.accentRed,
+            content: Text(
+              AppStrings.byBool(
+                ar,
+                'Failed to submit hazard report. Please try again.',
+                'فشل إرسال البلاغ إلى قاعدة البيانات.',
+              ),
+            ),
+          ),
+        );
+    }
   }
 
   @override

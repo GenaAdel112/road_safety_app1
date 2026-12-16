@@ -95,6 +95,19 @@ router.post('/social', asyncHandler(async (req, res) => {
 
 router.get('/me', authenticate, (req, res) => res.json({ user: req.user }));
 
+// DELETE /api/auth/me  (Delete account permanently from MongoDB)
+router.delete('/me', authenticate, asyncHandler(async (req, res) => {
+  const uid = req.user._id;
+  const userPostIds = await Post.distinct('_id', { user: uid });
+  await Promise.all([
+    Reaction.deleteMany({ $or: [{ user: uid }, { post: { $in: userPostIds } }] }),
+    Post.deleteMany({ user: uid }),
+    HazardReport.deleteMany({ user: uid }),
+    User.deleteOne({ _id: uid }),
+  ]);
+  res.json({ deleted: true });
+}));
+
 // PATCH /api/auth/me  (Edit Profile / Edit Photo)
 router.patch('/me', authenticate, asyncHandler(async (req, res) => {
   const allowed = pick(req.body, ['fullName', 'email', 'phoneNumber', 'city', 'profileImage', 'password']);

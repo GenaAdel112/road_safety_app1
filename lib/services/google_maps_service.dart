@@ -23,10 +23,14 @@ class PlaceSuggestion {
   const PlaceSuggestion({
     required this.description,
     required this.placeId,
+    this.latitude,
+    this.longitude,
   });
 
   final String description;
   final String placeId;
+  final double? latitude;
+  final double? longitude;
 }
 
 /// Open-Source Map & Routing Service (OpenStreetMap Nominatim + OSRM + GPS).
@@ -96,9 +100,13 @@ class GoogleMapsService {
       final data = await _getJsonDynamic(uri);
       if (data is! List) return const [];
       return data.whereType<Map<String, dynamic>>().map((p) {
+        final lat = double.tryParse((p['lat'] ?? '').toString());
+        final lon = double.tryParse((p['lon'] ?? '').toString());
         return PlaceSuggestion(
           description: (p['display_name'] ?? '').toString(),
           placeId: '${p['lat']},${p['lon']}',
+          latitude: lat,
+          longitude: lon,
         );
       }).toList();
     } catch (e) {

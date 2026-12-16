@@ -58,30 +58,38 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     super.dispose();
   }
 
-  void _save() {
+  Future<void> _save() async {
     final ar = AppStateScope.of(context).isArabicHint;
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    AppStateScope.of(context).updateProfile(
+    final ok = await AppStateScope.of(context).updateProfileAsync(
       fullName: _nameController.text,
       password: _passwordController.text,
       email: _emailController.text,
       phoneNumber: _phoneController.text,
       city: _cityController.text,
     );
+    if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
+          backgroundColor: ok ? AppColors.verifiedGreen : AppColors.accentRed,
           content: Text(
-            AppStrings.byBool(
-              ar,
-              'Profile updated successfully!',
-              'تم تحديث الملف الشخصي بنجاح!',
-            ),
+            ok
+                ? AppStrings.byBool(
+                    ar,
+                    'Profile updated successfully!',
+                    'تم تحديث الملف الشخصي بنجاح!',
+                  )
+                : AppStrings.byBool(
+                    ar,
+                    'Failed to update profile in database.',
+                    'فشل تحديث الملف الشخصي في قاعدة البيانات.',
+                  ),
           ),
         ),
       );
-    Navigator.pop(context);
+    if (ok) Navigator.pop(context);
   }
 
   @override
@@ -134,8 +142,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                         hintText: '************',
                         controller: _passwordController,
                         isPassword: true,
-                        validator: (v) =>
-                            AppValidators.validatePassword(v, isArabic: ar),
+                        validator: (v) => (v == null || v.trim().isEmpty)
+                            ? null
+                            : AppValidators.validatePassword(v, isArabic: ar),
                       ),
                       const SizedBox(height: 12),
                       OutlinedAppField(

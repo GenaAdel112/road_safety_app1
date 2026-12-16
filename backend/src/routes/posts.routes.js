@@ -5,12 +5,18 @@ const { asyncHandler, httpError, pick, parsePage, requireId, oneOf } = require('
 const C = require('../config/constants');
 const { notifyUsers } = require('../services/notification.service');
 
-const visibleTo = (user) => ({ $or: [{ status: 'approved', visibility: 'public' }, { user: user._id }] });
+const visibleTo = (user) => ({
+  $or: [{ status: { $ne: 'rejected' }, visibility: 'public' }, { user: user._id }],
+});
 
-// POST /api/posts   (starts as "pending" until an admin approves it)
+// POST /api/posts   (public posts go live immediately so all users can see and react)
 router.post('/', authenticate, asyncHandler(async (req, res) => {
-  const data = pick(req.body, ['content', 'postType', 'mediaUrl', 'mediaType', 'location', 'visibility', 'hazardTag']);
-  const post = await Post.create({ ...data, user: req.user._id, status: 'pending' });
+  const data = pick(req.body, [
+    'content', 'postType', 'mediaUrl', 'mediaType', 'location', 'visibility', 'hazardTag', 'isAiVerified',
+  ]);
+  const status = data.visibility === 'private' ? 'pending' : 'approved';
+  const post = await Post.create({ ...data, user: req.user._id, status });
+  await post.populate('user', 'fullName username profileImage');
   res.status(201).json({ post });
 }));
 
@@ -84,8 +90,15 @@ router.patch('/:id', authenticate, asyncHandler(async (req, res) => {
     throw httpError(404, 'Post not found');
   }
   const updates = pick(req.body, ['content', 'postType', 'mediaUrl', 'mediaType', 'location', 'visibility', 'hazardTag']);
+  if (req.body.mediaUrl === null) {
+    post.mediaUrl = undefined;
+    post.mediaType = 'none';
+    delete updates.mediaUrl;
+    delete updates.mediaType;
+  }
   Object.assign(post, updates);
   await post.save();
+  await post.populate('user', 'fullName username profileImage');
   res.json({ post });
 }));
 
@@ -121,13 +134,17 @@ router.put('/:id/reaction', authenticate, asyncHandler(async (req, res) => {
     { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true }
   );
   if (!existing && reactionType === 'helpful') {
-    await User.updateOne({ _id: req.user._id }, { $inc: { reputationScore: 1 } });
-    if (String(post.user) !== String(req.user._id)) {
-      await User.updateOne({ _id: post.user }, { $inc: { reputationScore: 2 } });
-    }
+    await User.updateOne({ _id: post.user }, { $inc: { reputationScore: 1 } });
   }
-  const me = await User.findById(req.user._id).select('reputationScore').lean();
-  res.json({ reaction, reputationScore: me?.reputationScore ?? req.user.reputationScore });
+  const [me, author] = await Promise.all([
+    User.findById(req.user._id).select('reputationScore').lean(),
+    User.findById(post.user).select('reputationScore').lean(),
+  ]);
+  res.json({
+    reaction,
+    reputationScore: me?.reputationScore ?? req.user.reputationScore,
+    authorReputationScore: author?.reputationScore ?? 0,
+  });
 }));
 
 router.delete('/:id/reaction', authenticate, asyncHandler(async (req, res) => {
@@ -137,14 +154,24 @@ router.delete('/:id/reaction', authenticate, asyncHandler(async (req, res) => {
     filter.reactionType = oneOf(rt, C.REACTION_TYPES, 'reactionType');
   }
   const deleted = await Reaction.findOneAndDelete(filter);
+  let authorScore = null;
   if (deleted && deleted.reactionType === 'helpful') {
-    await User.updateOne(
-      { _id: req.user._id, reputationScore: { $gt: 0 } },
-      { $inc: { reputationScore: -1 } }
-    );
+    const targetPost = await Post.findById(deleted.post).select('user').lean();
+    if (targetPost) {
+      await User.updateOne(
+        { _id: targetPost.user, reputationScore: { $gt: 0 } },
+        { $inc: { reputationScore: -1 } }
+      );
+      const author = await User.findById(targetPost.user).select('reputationScore').lean();
+      authorScore = author?.reputationScore ?? 0;
+    }
   }
   const me = await User.findById(req.user._id).select('reputationScore').lean();
-  res.json({ deleted: true, reputationScore: me?.reputationScore ?? req.user.reputationScore });
+  res.json({
+    deleted: true,
+    reputationScore: me?.reputationScore ?? req.user.reputationScore,
+    authorReputationScore: authorScore,
+  });
 }));
 
 module.exports = router;

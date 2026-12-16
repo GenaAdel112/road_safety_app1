@@ -26,7 +26,7 @@ class _NotificationsDetailedScreenState
   @override
   void initState() {
     super.initState();
-    _expandedId = widget.initialExpandedId ?? 'notif_2';
+    _expandedId = widget.initialExpandedId;
   }
 
   @override

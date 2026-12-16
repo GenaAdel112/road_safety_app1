@@ -42,5 +42,5 @@ class ApiConfig {
   static String get googleMapsApiKey =>
       _envMapsKey.isNotEmpty ? _envMapsKey : 'YOUR_GOOGLE_MAPS_API_KEY';
 
-  static const Duration requestTimeout = Duration(seconds: 8);
+  static const Duration requestTimeout = Duration(seconds: 25);
 }

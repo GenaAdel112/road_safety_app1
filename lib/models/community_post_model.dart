@@ -13,6 +13,8 @@ class CommunityPostModel {
     required this.likesCount,
     required this.approvesCount,
     required this.sharesCount,
+    this.authorId,
+    this.authorAvatarUrl,
     this.authorNameAr,
     this.timeAgoAr,
     this.locationAr,
@@ -32,6 +34,8 @@ class CommunityPostModel {
   final String location;
   final String tag;
   final String description;
+  final String? authorId;
+  final String? authorAvatarUrl;
   final String? authorNameAr;
   final String? timeAgoAr;
   final String? locationAr;
@@ -74,6 +78,13 @@ class CommunityPostModel {
       ar ? (descriptionAr ?? description) : description;
 
   CommunityPostModel copyWith({
+    String? authorId,
+    String? authorAvatarUrl,
+    String? location,
+    String? tag,
+    String? description,
+    String? imageAssetPath,
+    bool clearImage = false,
     int? likesCount,
     int? approvesCount,
     int? sharesCount,
@@ -82,18 +93,21 @@ class CommunityPostModel {
   }) {
     return CommunityPostModel(
       id: id,
+      authorId: authorId ?? this.authorId,
+      authorAvatarUrl: authorAvatarUrl ?? this.authorAvatarUrl,
       authorInitials: authorInitials,
       authorName: authorName,
       timeAgo: timeAgo,
-      location: location,
-      tag: tag,
-      description: description,
+      location: location ?? this.location,
+      tag: tag ?? this.tag,
+      description: description ?? this.description,
       authorNameAr: authorNameAr,
       timeAgoAr: timeAgoAr,
       locationAr: locationAr,
       tagAr: tagAr,
       descriptionAr: descriptionAr,
-      imageAssetPath: imageAssetPath,
+      imageAssetPath:
+          clearImage ? null : (imageAssetPath ?? this.imageAssetPath),
       likesCount: likesCount ?? this.likesCount,
       approvesCount: approvesCount ?? this.approvesCount,
       sharesCount: sharesCount ?? this.sharesCount,

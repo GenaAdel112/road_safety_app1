@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:road_safety_app/constants/app_assets.dart';
 import 'package:road_safety_app/constants/app_dimensions.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
+import 'package:road_safety_app/models/route_place_model.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/services/google_maps_service.dart';
 import 'package:road_safety_app/services/route_hazard_graph.dart';
@@ -32,12 +35,33 @@ class _DirectionRouteScreenState extends State<DirectionRouteScreen> {
   final _destController = TextEditingController();
   int _selectedModeIndex = 1;
   LatLng _originLatLng = GoogleMapsService.defaultAswanCenter;
+  LatLng? _selectedOriginCoords;
+  LatLng? _selectedDestCoords;
+  bool _useCurrentGpsStart = true;
+  bool _editingStart = false;
   bool _isCalculatingRoute = false;
+  bool _isSearchingPlaces = false;
+  bool _loadedHistory = false;
+  List<PlaceSuggestion> _liveSuggestions = const [];
+  Timer? _searchDebounce;
 
   @override
   void initState() {
     super.initState();
     _loadCurrentLocation();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_loadedHistory) {
+      _loadedHistory = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          AppStateScope.of(context).refreshRecentRoutes();
+        }
+      });
+    }
   }
 
   Future<void> _loadCurrentLocation() async {
@@ -49,19 +73,86 @@ class _DirectionRouteScreenState extends State<DirectionRouteScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _startController.dispose();
     _destController.dispose();
     super.dispose();
   }
 
-  void _swapPoints() {
-    final temp = _startController.text;
-    _startController.text = _destController.text;
-    _destController.text = temp;
-    setState(() {});
+  void _onQueryChanged(String value, {required bool isStart}) {
+    _editingStart = isStart;
+    if (isStart) {
+      _selectedOriginCoords = null;
+      _useCurrentGpsStart = value.trim().isEmpty;
+    } else {
+      _selectedDestCoords = null;
+    }
+    _searchDebounce?.cancel();
+    final trimmed = value.trim();
+    if (trimmed.length < 2) {
+      if (_liveSuggestions.isNotEmpty || _isSearchingPlaces) {
+        setState(() {
+          _liveSuggestions = const [];
+          _isSearchingPlaces = false;
+        });
+      }
+      return;
+    }
+    setState(() => _isSearchingPlaces = true);
+    _searchDebounce = Timer(const Duration(milliseconds: 350), () async {
+      final results = await GoogleMapsService.searchPlaces(trimmed);
+      if (!mounted) return;
+      final activeText = _editingStart
+          ? _startController.text.trim()
+          : _destController.text.trim();
+      if (activeText != trimmed) return;
+      setState(() {
+        _liveSuggestions = results;
+        _isSearchingPlaces = false;
+      });
+    });
   }
 
-  Future<void> _startRoute(String destination) async {
+  void _onSelectSuggestion(PlaceSuggestion s) {
+    final coords = (s.latitude != null && s.longitude != null)
+        ? LatLng(s.latitude!, s.longitude!)
+        : null;
+    if (_editingStart) {
+      setState(() {
+        _startController.text = s.description;
+        _selectedOriginCoords = coords;
+        _useCurrentGpsStart = false;
+        _liveSuggestions = const [];
+        _isSearchingPlaces = false;
+      });
+    } else {
+      setState(() {
+        _destController.text = s.description;
+        _selectedDestCoords = coords;
+        _liveSuggestions = const [];
+        _isSearchingPlaces = false;
+      });
+      unawaited(_startRoute(s.description, explicitDestCoords: coords));
+    }
+  }
+
+  void _swapPoints() {
+    final tempText = _startController.text;
+    _startController.text = _destController.text;
+    _destController.text = tempText;
+    final tempCoords = _selectedOriginCoords;
+    _selectedOriginCoords = _selectedDestCoords;
+    _selectedDestCoords = tempCoords;
+    _useCurrentGpsStart = _startController.text.trim().isEmpty;
+    setState(() => _liveSuggestions = const []);
+  }
+
+  Future<void> _startRoute(
+    String destination, {
+    LatLng? explicitDestCoords,
+    LatLng? explicitOriginCoords,
+    String? explicitOriginLabel,
+  }) async {
     if (_isCalculatingRoute) return;
     final appState = AppStateScope.of(context);
     final ar = appState.isArabicHint;
@@ -71,14 +162,57 @@ class _DirectionRouteScreenState extends State<DirectionRouteScreen> {
     if (destText.isEmpty) return;
 
     _destController.text = destText;
-    setState(() => _isCalculatingRoute = true);
+    setState(() {
+      _isCalculatingRoute = true;
+      _liveSuggestions = const [];
+    });
     try {
-      final startText = _startController.text.trim();
-      final originCoords = startText.isNotEmpty
-          ? (await GoogleMapsService.geocodeAddress(startText)) ??
-              _originLatLng
-          : _originLatLng;
-      final destCoords = await GoogleMapsService.geocodeAddress(destText);
+      final startText = (explicitOriginLabel ?? _startController.text).trim();
+      final bool followLiveGps = explicitOriginCoords == null &&
+          (_useCurrentGpsStart || startText.isEmpty);
+
+      LatLng originCoords;
+      String originLabel;
+      if (explicitOriginCoords != null) {
+        originCoords = explicitOriginCoords;
+        originLabel = startText.isNotEmpty ? startText : 'Selected Origin';
+      } else if (followLiveGps) {
+        originCoords = await GoogleMapsService.getCurrentLocation();
+        _originLatLng = originCoords;
+        originLabel = AppStrings.byBool(
+          ar,
+          'Current GPS Location',
+          'الموقع الحالي (GPS)',
+        );
+      } else {
+        originCoords = _selectedOriginCoords ??
+            (await GoogleMapsService.geocodeAddress(startText)) ??
+            _originLatLng;
+        originLabel = startText;
+      }
+
+      final destCoords = explicitDestCoords ??
+          _selectedDestCoords ??
+          await GoogleMapsService.geocodeAddress(destText);
+      if (destCoords == null) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              backgroundColor: AppColors.accentRed,
+              content: Text(
+                AppStrings.byBool(
+                  ar,
+                  'Could not find "$destText" on the map. Please pick a location from the list.',
+                  'تعذر العثور على "$destText" على الخريطة. اختر موقعًا من القائمة.',
+                ),
+              ),
+            ),
+          );
+        return;
+      }
+
       final candidates = await GoogleMapsService.fetchDirections(
         origin: originCoords,
         destinationQuery: destText,
@@ -89,26 +223,59 @@ class _DirectionRouteScreenState extends State<DirectionRouteScreen> {
         hazards: appState.hazards,
       );
       if (!mounted) return;
-      final best = ranked.isNotEmpty ? ranked.first : null;
-      final summary = best != null
-          ? AppStrings.byBool(
-              ar,
-              'Safest graph route: ${best.route.summary} (${best.safetyScorePercent}% safe · ${best.hazardsOnRoute.length} hazards)',
-              'أكثر مسار أمانًا: ${best.route.summary} (أمان ${best.safetyScorePercent}% · ${best.hazardsOnRoute.length} مخاطر)',
+      final best = ranked.isNotEmpty
+          ? ranked.first.copyWithMetadata(
+              originLabel: originLabel,
+              destinationLabel: destText,
+              followLiveGpsStart: followLiveGps,
             )
-          : AppStrings.byBool(
-              ar,
-              'Route preview started to $destText',
-              'بدأت معاينة المسار إلى $destText',
-            );
+          : null;
 
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(summary)));
+      if (best != null) {
+        final note = AppStrings.byBool(
+          ar,
+          '${best.safetyScorePercent}% safe · ${best.hazardsOnRoute.length} hazards',
+          'أمان ${best.safetyScorePercent}% · ${best.hazardsOnRoute.length} مخاطر',
+        );
+        unawaited(
+          appState.saveRouteToHistoryAsync(
+            originLatitude: originCoords.latitude,
+            originLongitude: originCoords.longitude,
+            destinationLatitude: destCoords.latitude,
+            destinationLongitude: destCoords.longitude,
+            routeDistanceMeters: best.route.distanceMeters,
+            estimatedDurationSeconds:
+                (best.route.distanceMeters / 10).round().clamp(60, 86400),
+            originLabel: originLabel,
+            destinationLabel: destText,
+            statusNote: note,
+            hazardIds: best.hazardsOnRoute.map((h) => h.id).toList(),
+          ),
+        );
+      }
+
       Navigator.pushNamed(context, AppRoutes.alert, arguments: best);
     } finally {
       if (mounted) setState(() => _isCalculatingRoute = false);
     }
+  }
+
+  Future<void> _openSavedHistoryItem(RoutePlaceModel place, bool ar) async {
+    final title = place.localizedTitle(ar);
+    final hasDest = place.destinationLatitude != null &&
+        place.destinationLongitude != null;
+    final hasOrigin =
+        place.originLatitude != null && place.originLongitude != null;
+    await _startRoute(
+      title,
+      explicitDestCoords: hasDest
+          ? LatLng(place.destinationLatitude!, place.destinationLongitude!)
+          : null,
+      explicitOriginCoords: hasOrigin
+          ? LatLng(place.originLatitude!, place.originLongitude!)
+          : null,
+      explicitOriginLabel: place.localizedSubtitle(ar),
+    );
   }
 
   @override
@@ -250,11 +417,27 @@ class _DirectionRouteScreenState extends State<DirectionRouteScreen> {
                                   'Choose starting point, or click on the map',
                                   'اختر نقطة البداية أو اضغط على الخريطة',
                                 ),
-                                suffix: const Icon(
-                                  Icons.search,
-                                  size: 20,
-                                  color: AppColors.secondary,
-                                ),
+                                onChanged: (v) =>
+                                    _onQueryChanged(v, isStart: true),
+                                suffix: _startController.text.isNotEmpty
+                                    ? IconButton(
+                                        padding: EdgeInsets.zero,
+                                        iconSize: 18,
+                                        onPressed: () {
+                                          _startController.clear();
+                                          _onQueryChanged('', isStart: true);
+                                        },
+                                        icon: const Icon(
+                                          Icons.close,
+                                          size: 18,
+                                          color: AppColors.mutedSlate,
+                                        ),
+                                      )
+                                    : const Icon(
+                                        Icons.search,
+                                        size: 20,
+                                        color: AppColors.secondary,
+                                      ),
                               ),
                               const SizedBox(height: 10),
                               _RouteInputBox(
@@ -265,11 +448,28 @@ class _DirectionRouteScreenState extends State<DirectionRouteScreen> {
                                   'Choose destination',
                                   'اختر الوجهة',
                                 ),
+                                onChanged: (v) =>
+                                    _onQueryChanged(v, isStart: false),
                                 onSubmitted: (value) {
                                   if (value.trim().isNotEmpty) {
                                     _startRoute(value.trim());
                                   }
                                 },
+                                suffix: _destController.text.isNotEmpty
+                                    ? IconButton(
+                                        padding: EdgeInsets.zero,
+                                        iconSize: 18,
+                                        onPressed: () {
+                                          _destController.clear();
+                                          _onQueryChanged('', isStart: false);
+                                        },
+                                        icon: const Icon(
+                                          Icons.close,
+                                          size: 18,
+                                          color: AppColors.mutedSlate,
+                                        ),
+                                      )
+                                    : null,
                               ),
                             ],
                           ),
@@ -311,12 +511,19 @@ class _DirectionRouteScreenState extends State<DirectionRouteScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             InkWell(
-                              onTap: () {
+                              onTap: () async {
+                                final loc =
+                                    await GoogleMapsService.getCurrentLocation();
+                                if (!mounted) return;
                                 setState(() {
+                                  _originLatLng = loc;
+                                  _selectedOriginCoords = loc;
+                                  _useCurrentGpsStart = true;
+                                  _liveSuggestions = const [];
                                   _startController.text = AppStrings.byBool(
                                     ar,
-                                    'Current GPS Location (Aswan)',
-                                    'الموقع الحالي (أسوان)',
+                                    'Current GPS Location',
+                                    'الموقع الحالي (GPS)',
                                   );
                                 });
                               },
@@ -359,70 +566,144 @@ class _DirectionRouteScreenState extends State<DirectionRouteScreen> {
                               ),
                             ),
                             const SizedBox(height: 12),
+                            if (_isCalculatingRoute || _isSearchingPlaces)
+                              const LinearProgressIndicator(minHeight: 2),
                             Expanded(
                               child: Material(
                                 color: Colors.transparent,
-                                child: ListView.separated(
-                                  itemCount: places.length,
-                                  separatorBuilder: (_, _) =>
-                                      const SizedBox(height: 8),
-                                  itemBuilder: (context, index) {
-                                    final place = places[index];
-                                    final placeTitle = place.localizedTitle(ar);
-                                    final placeSubtitle =
-                                        place.localizedSubtitle(ar);
-                                    final placeStatusNote =
-                                        place.localizedStatusNote(ar);
-                                    return ListTile(
-                                      contentPadding: EdgeInsets.zero,
-                                      onTap: () => _startRoute(placeTitle),
-                                      leading: CircleAvatar(
-                                        radius: 18,
-                                        backgroundColor: isDark
-                                            ? AppColors.scaffoldDark
-                                            : AppColors.communitySurface,
-                                        child: Icon(
-                                          Icons.access_time,
-                                          size: 18,
-                                          color: isDark
-                                              ? AppColors.white
-                                              : AppColors.secondary,
-                                        ),
-                                      ),
-                                      title: Text(
-                                        placeTitle,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style:
-                                            AppTextStyles.bodyMedium.copyWith(
-                                          color: isDark
-                                              ? AppColors.white
-                                              : AppColors.darkInk,
-                                        ),
-                                      ),
-                                      subtitle: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            placeSubtitle,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: AppTextStyles.bodySmall,
-                                          ),
-                                          if (placeStatusNote != null)
-                                            Text(
-                                              placeStatusNote,
-                                              style: AppTextStyles.caption
-                                                  .copyWith(
-                                                color: AppColors.verifiedGreen,
+                                child: _liveSuggestions.isNotEmpty
+                                    ? ListView.separated(
+                                        itemCount: _liveSuggestions.length,
+                                        separatorBuilder: (_, _) =>
+                                            const SizedBox(height: 6),
+                                        itemBuilder: (context, index) {
+                                          final s = _liveSuggestions[index];
+                                          return ListTile(
+                                            contentPadding: EdgeInsets.zero,
+                                            onTap: () => _onSelectSuggestion(s),
+                                            leading: CircleAvatar(
+                                              radius: 18,
+                                              backgroundColor: isDark
+                                                  ? AppColors.scaffoldDark
+                                                  : AppColors.communitySurface,
+                                              child: Icon(
+                                                Icons.location_on_outlined,
+                                                size: 18,
+                                                color: isDark
+                                                    ? AppColors.white
+                                                    : AppColors.secondary,
                                               ),
                                             ),
-                                        ],
-                                      ),
-                                    );
-                                  },
-                                ),
+                                            title: Text(
+                                              s.description,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: AppTextStyles.bodySmall
+                                                  .copyWith(
+                                                color: isDark
+                                                    ? AppColors.white
+                                                    : AppColors.darkInk,
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      )
+                                    : places.isEmpty
+                                        ? Center(
+                                            child: Text(
+                                              AppStrings.byBool(
+                                                ar,
+                                                'Type a location above to search real map places.\nYour past searches from MongoDB appear here.',
+                                                'اكتب اسم المنطقة بالأعلى للبحث على الخريطة.\nسيظهر هنا سجل رحلاتك المحفوظ في قاعدة البيانات.',
+                                              ),
+                                              textAlign: TextAlign.center,
+                                              style: AppTextStyles.bodySmall,
+                                            ),
+                                          )
+                                        : ListView.separated(
+                                            itemCount: places.length,
+                                            separatorBuilder: (_, _) =>
+                                                const SizedBox(height: 8),
+                                            itemBuilder: (context, index) {
+                                              final place = places[index];
+                                              final placeTitle =
+                                                  place.localizedTitle(ar);
+                                              final placeSubtitle =
+                                                  place.localizedSubtitle(ar);
+                                              final placeStatusNote =
+                                                  place.localizedStatusNote(ar);
+                                              return ListTile(
+                                                contentPadding: EdgeInsets.zero,
+                                                onTap: () =>
+                                                    _openSavedHistoryItem(
+                                                        place, ar),
+                                                leading: CircleAvatar(
+                                                  radius: 18,
+                                                  backgroundColor: isDark
+                                                      ? AppColors.scaffoldDark
+                                                      : AppColors
+                                                          .communitySurface,
+                                                  child: Icon(
+                                                    Icons.access_time,
+                                                    size: 18,
+                                                    color: isDark
+                                                        ? AppColors.white
+                                                        : AppColors.secondary,
+                                                  ),
+                                                ),
+                                                title: Text(
+                                                  placeTitle,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: AppTextStyles
+                                                      .bodyMedium
+                                                      .copyWith(
+                                                    color: isDark
+                                                        ? AppColors.white
+                                                        : AppColors.darkInk,
+                                                  ),
+                                                ),
+                                                subtitle: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      placeSubtitle,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: AppTextStyles
+                                                          .bodySmall,
+                                                    ),
+                                                    if (placeStatusNote != null)
+                                                      Text(
+                                                        placeStatusNote,
+                                                        style: AppTextStyles
+                                                            .caption
+                                                            .copyWith(
+                                                          color: AppColors
+                                                              .verifiedGreen,
+                                                        ),
+                                                      ),
+                                                  ],
+                                                ),
+                                                trailing: appState.isAuthenticated
+                                                    ? IconButton(
+                                                        icon: const Icon(
+                                                          Icons.close,
+                                                          size: 16,
+                                                          color: AppColors
+                                                              .mutedSlate,
+                                                        ),
+                                                        onPressed: () => appState
+                                                            .deleteRouteFromHistoryAsync(
+                                                                place.id),
+                                                      )
+                                                    : null,
+                                              );
+                                            },
+                                          ),
                               ),
                             ),
                           ],
@@ -446,6 +727,7 @@ class _RouteInputBox extends StatelessWidget {
     required this.hintText,
     required this.isArabic,
     this.suffix,
+    this.onChanged,
     this.onSubmitted,
   });
 
@@ -453,6 +735,7 @@ class _RouteInputBox extends StatelessWidget {
   final String hintText;
   final bool isArabic;
   final Widget? suffix;
+  final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
 
   @override
@@ -469,6 +752,7 @@ class _RouteInputBox extends StatelessWidget {
       ),
       child: TextField(
         controller: controller,
+        onChanged: onChanged,
         onSubmitted: onSubmitted,
         textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         textAlign: TextAlign.start,

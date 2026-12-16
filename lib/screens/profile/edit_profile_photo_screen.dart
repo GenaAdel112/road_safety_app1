@@ -126,22 +126,33 @@ class _EditProfilePhotoScreenState extends State<EditProfilePhotoScreen> {
                         'حفظ التغييرات',
                       ),
                       width: 210,
-                      onPressed: () {
-                        appState.updateProfilePhoto(_draftAvatarPath);
+                      onPressed: () async {
+                        final ok = await appState
+                            .updateProfilePhotoAsync(_draftAvatarPath);
+                        if (!context.mounted) return;
                         ScaffoldMessenger.of(context)
                           ..hideCurrentSnackBar()
                           ..showSnackBar(
                             SnackBar(
+                              backgroundColor: ok
+                                  ? AppColors.verifiedGreen
+                                  : AppColors.accentRed,
                               content: Text(
-                                AppStrings.byBool(
-                                  ar,
-                                  'Profile photo saved!',
-                                  'تم حفظ الصورة الشخصية!',
-                                ),
+                                ok
+                                    ? AppStrings.byBool(
+                                        ar,
+                                        'Profile photo saved!',
+                                        'تم حفظ الصورة الشخصية!',
+                                      )
+                                    : AppStrings.byBool(
+                                        ar,
+                                        'Failed to save profile photo.',
+                                        'فشل حفظ الصورة الشخصية.',
+                                      ),
                               ),
                             ),
                           );
-                        Navigator.pop(context);
+                        if (ok) Navigator.pop(context);
                       },
                     ),
                   ],

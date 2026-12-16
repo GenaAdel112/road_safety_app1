@@ -61,13 +61,23 @@ class CommunityPostCard extends StatelessWidget {
                   shape: BoxShape.circle,
                 ),
                 alignment: Alignment.center,
-                child: Text(
-                  post.authorInitials,
-                  style: AppTextStyles.bodySmall.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.darkInk,
-                  ),
-                ),
+                child: (post.authorAvatarUrl != null &&
+                        post.authorAvatarUrl!.trim().isNotEmpty)
+                    ? ClipOval(
+                        child: AppAssetImage(
+                          assetPath: post.authorAvatarUrl!,
+                          width: 40,
+                          height: 40,
+                          fit: BoxFit.cover,
+                        ),
+                      )
+                    : Text(
+                        post.authorInitials,
+                        style: AppTextStyles.bodySmall.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.darkInk,
+                        ),
+                      ),
               ),
               const SizedBox(width: 12),
               Expanded(

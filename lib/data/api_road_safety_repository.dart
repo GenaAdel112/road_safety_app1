@@ -19,6 +19,7 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
       : client = client ?? ApiClient();
 
   final ApiClient client;
+  Map<String, bool> lastUserSettings = const {};
 
   @override
   UserModel getInitialUser() => MockData.defaultUser;
@@ -145,8 +146,18 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
     return _mapUser(res['user'] as Map<String, dynamic>, password: password);
   }
 
-  Future<void> updateProfileImage(String? imageUrl) async {
-    await client.patch('/api/auth/me', body: {'profileImage': imageUrl});
+  Future<UserModel> updateProfileImage(String? imageUrl) async {
+    final res = await client.patch('/api/auth/me', body: {'profileImage': imageUrl});
+    return _mapUser(res['user'] as Map<String, dynamic>);
+  }
+
+  Future<UserModel> fetchMe() async {
+    final res = await client.get('/api/auth/me');
+    return _mapUser(res['user'] as Map<String, dynamic>);
+  }
+
+  Future<void> deleteAccount() async {
+    await client.delete('/api/auth/me');
   }
 
   Future<void> registerFcmToken(String token) async {
@@ -185,6 +196,15 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
         'radius': '$radiusMeters',
       },
     );
+    final list = (res['hazards'] as List<dynamic>? ?? const []);
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(_mapHazard)
+        .toList();
+  }
+
+  Future<List<HazardModel>> fetchFavoriteHazards() async {
+    final res = await client.get('/api/hazards/favorites');
     final list = (res['hazards'] as List<dynamic>? ?? const []);
     return list
         .whereType<Map<String, dynamic>>()
@@ -298,6 +318,7 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
     required String topic,
     required String location,
     String? mediaUrl,
+    bool isAiVerified = false,
   }) async {
     final tag = topic == 'Pothole Alert'
         ? 'Pothole'
@@ -312,6 +333,7 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
       'location': location.trim(),
       'hazardTag': tag,
       'visibility': 'public',
+      if (isAiVerified) 'isAiVerified': true,
     };
     if (mediaUrl != null &&
         (mediaUrl.startsWith('http') || mediaUrl.startsWith('data:image/'))) {
@@ -322,7 +344,7 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
     return _mapPost(res['post'] as Map<String, dynamic>);
   }
 
-  Future<int?> setPostReaction({
+  Future<({int? reputationScore, int? authorReputationScore})> setPostReaction({
     required String postId,
     required String reactionType,
     required bool active,
@@ -338,7 +360,10 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
         query: {'reactionType': reactionType},
       );
     }
-    return (res['reputationScore'] as num?)?.toInt();
+    return (
+      reputationScore: (res['reputationScore'] as num?)?.toInt(),
+      authorReputationScore: (res['authorReputationScore'] as num?)?.toInt(),
+    );
   }
 
   Future<void> sharePost(String postId) async {
@@ -349,13 +374,19 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
     required String postId,
     required String content,
     String? hazardTag,
+    String? location,
     String? mediaUrl,
+    bool clearImage = false,
   }) async {
     final body = <String, dynamic>{
       'content': content.trim(),
       'hazardTag': ?hazardTag,
+      'location': ?location,
     };
-    if (mediaUrl != null &&
+    if (clearImage) {
+      body['mediaUrl'] = null;
+      body['mediaType'] = 'none';
+    } else if (mediaUrl != null &&
         (mediaUrl.startsWith('http') || mediaUrl.startsWith('data:image/'))) {
       body['mediaUrl'] = mediaUrl;
       body['mediaType'] = 'image';
@@ -394,6 +425,42 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
         .toList();
   }
 
+  Future<RoutePlaceModel> saveUserRoute({
+    required double originLatitude,
+    required double originLongitude,
+    required double destinationLatitude,
+    required double destinationLongitude,
+    required int routeDistanceMeters,
+    required int estimatedDurationSeconds,
+    required String originLabel,
+    required String destinationLabel,
+    required String statusNote,
+    List<String> hazardIds = const [],
+  }) async {
+    final validHazardIds = hazardIds
+        .where((id) => RegExp(r'^[a-fA-F0-9]{24}$').hasMatch(id))
+        .toSet()
+        .take(100)
+        .toList();
+    final res = await client.post('/api/user-routes', body: {
+      'originLatitude': originLatitude,
+      'originLongitude': originLongitude,
+      'destinationLatitude': destinationLatitude,
+      'destinationLongitude': destinationLongitude,
+      'routeDistance': routeDistanceMeters,
+      'estimatedDuration': estimatedDurationSeconds,
+      'originLabel': originLabel.trim(),
+      'destinationLabel': destinationLabel.trim(),
+      'statusNote': statusNote.trim(),
+      if (validHazardIds.isNotEmpty) 'hazards': validHazardIds,
+    });
+    return _mapRoutePlace(res['route'] as Map<String, dynamic>);
+  }
+
+  Future<void> deleteUserRoute(String routeId) async {
+    await client.delete('/api/user-routes/$routeId');
+  }
+
   Future<List<FaqItemModel>> fetchFaqs() async {
     final res = await client.get('/api/faqs');
     final list = (res['faqs'] as List<dynamic>? ?? const []);
@@ -413,7 +480,15 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
     final dobFormatted = dobRaw != null && dobRaw.length >= 10
         ? '${dobRaw.substring(8, 10)} / ${dobRaw.substring(5, 7)} / ${dobRaw.substring(0, 4)}'
         : '';
+    final settingsRaw = j['settings'];
+    if (settingsRaw is Map<String, dynamic>) {
+      lastUserSettings = {
+        for (final e in settingsRaw.entries)
+          if (e.value is bool) e.key: e.value as bool,
+      };
+    }
     return UserModel(
+      id: (j['_id'] ?? j['id'] ?? '').toString(),
       fullName: (j['fullName'] ?? 'Your Name').toString(),
       email: (j['email'] ?? '').toString(),
       phoneNumber: (j['phoneNumber'] ?? '').toString(),
@@ -439,7 +514,7 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
         : null;
     final modelName = (j['modelName'] ?? lastDetection?['modelName'])?.toString();
     return HazardModel(
-      id: (j['recordCode'] ?? j['_id'] ?? '').toString(),
+      id: (j['_id'] ?? j['recordCode'] ?? '').toString(),
       type: _displayHazardType(typeRaw),
       severityLabel: isHigh ? 'HIGH SEVERITY' : 'MODERATE',
       distanceText: '180 m',
@@ -499,12 +574,17 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
     final author = j['user'] is Map<String, dynamic>
         ? j['user'] as Map<String, dynamic>
         : null;
+    final authorId = author?['_id']?.toString() ??
+        (j['user'] is String ? j['user'] as String : null);
     final authorName = (author?['fullName'] ?? 'Driver User').toString();
+    final authorAvatarUrl = author?['profileImage']?.toString();
     final reactions = j['reactions'] is Map<String, dynamic>
         ? j['reactions'] as Map<String, dynamic>
         : const <String, dynamic>{};
     return CommunityPostModel(
       id: (j['_id'] ?? '').toString(),
+      authorId: authorId,
+      authorAvatarUrl: authorAvatarUrl,
       authorInitials: _initials(authorName),
       authorName: authorName,
       timeAgo: _relativeTime(j['createdAt']?.toString()),
@@ -549,6 +629,12 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
       title: (j['destinationLabel'] ?? 'Saved Route').toString(),
       subtitle: (j['originLabel'] ?? 'Aswan').toString(),
       statusNote: j['statusNote']?.toString(),
+      originLatitude: (j['originLatitude'] as num?)?.toDouble(),
+      originLongitude: (j['originLongitude'] as num?)?.toDouble(),
+      destinationLatitude: (j['destinationLatitude'] as num?)?.toDouble(),
+      destinationLongitude: (j['destinationLongitude'] as num?)?.toDouble(),
+      distanceMeters: (j['routeDistance'] as num?)?.toInt(),
+      durationSeconds: (j['estimatedDuration'] as num?)?.toInt(),
     );
   }
 

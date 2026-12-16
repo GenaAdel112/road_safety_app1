@@ -1,6 +1,7 @@
 
 class UserModel {
   const UserModel({
+    this.id = '',
     required this.fullName,
     required this.email,
     required this.phoneNumber,
@@ -8,14 +9,15 @@ class UserModel {
     required this.city,
     required this.password,
     this.avatarAssetPath,
-    this.score = 259,
-    this.monthlyVerified = 12,
-    this.monthlyProgress = 0.82,
-    this.postsCount = 24,
-    this.likesLabel = '2.3k',
-    this.approvedCount = 128,
+    this.score = 0,
+    this.monthlyVerified = 0,
+    this.monthlyProgress = 0.0,
+    this.postsCount = 0,
+    this.likesLabel = '0',
+    this.approvedCount = 0,
   });
 
+  final String id;
   final String fullName;
   final String email;
   final String phoneNumber;
@@ -31,6 +33,7 @@ class UserModel {
   final int approvedCount;
 
   UserModel copyWith({
+    String? id,
     String? fullName,
     String? email,
     String? phoneNumber,
@@ -47,6 +50,7 @@ class UserModel {
     int? approvedCount,
   }) {
     return UserModel(
+      id: id ?? this.id,
       fullName: fullName ?? this.fullName,
       email: email ?? this.email,
       phoneNumber: phoneNumber ?? this.phoneNumber,

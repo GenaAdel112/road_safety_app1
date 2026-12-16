@@ -35,6 +35,7 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
 
   String _selectedTopic = 'Pothole Alert';
   String? _selectedPhotoAsset;
+  bool _isPublishing = false;
 
   @override
   void initState() {
@@ -85,8 +86,10 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
     }
   }
 
-  void _publishPost() {
-    final ar = AppStateScope.of(context).isArabicHint;
+  Future<void> _publishPost() async {
+    if (_isPublishing) return;
+    final appState = AppStateScope.of(context);
+    final ar = appState.isArabicHint;
     if (_textController.text.trim().isEmpty) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -104,12 +107,32 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
       return;
     }
 
-    AppStateScope.of(context).addCommunityPost(
+    setState(() => _isPublishing = true);
+    final ok = await appState.addCommunityPostAsync(
       topic: _selectedTopic,
       description: _textController.text,
       imageAssetPath: _selectedPhotoAsset,
     );
-    Navigator.pushReplacementNamed(context, AppRoutes.postSubmitted);
+    if (!mounted) return;
+    setState(() => _isPublishing = false);
+    if (ok) {
+      Navigator.pushReplacementNamed(context, AppRoutes.postSubmitted);
+    } else {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.accentRed,
+            content: Text(
+              AppStrings.byBool(
+                ar,
+                'Failed to publish post to database. Please try again.',
+                'فشل نشر المنشور في قاعدة البيانات. حاول مرة أخرى.',
+              ),
+            ),
+          ),
+        );
+    }
   }
 
   @override

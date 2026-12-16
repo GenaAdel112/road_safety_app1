@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:latlong2/latlong.dart' as osm;
 import 'package:road_safety_app/constants/app_assets.dart';
@@ -25,7 +27,9 @@ import 'package:road_safety_app/widgets/hazard_pin_widget.dart';
 import 'package:road_safety_app/widgets/map_filter_bar.dart';
 
 class MainMapScreen extends StatefulWidget {
-  const MainMapScreen({super.key});
+  const MainMapScreen({super.key, this.isActiveTab = true});
+
+  final bool isActiveTab;
 
   @override
   State<MainMapScreen> createState() => _MainMapScreenState();
@@ -39,26 +43,44 @@ class _MainMapScreenState extends State<MainMapScreen> {
     GoogleMapsService.defaultAswanCenter.longitude,
   );
   ApiRoadSafetyRepository? _api;
-  bool _sessionStarted = false;
+  bool _gpsInitialized = false;
+  bool _isCameraSplitOpen = false;
   bool _isAnalyzingFrame = false;
   CameraController? _bgCameraController;
   Timer? _bgDetectionTimer;
   StreamSubscription<gmaps.LatLng>? _gpsSub;
   String? _lastAlertedHazardId;
+  DateTime? _lastAiReportAt;
+  String? _lastAiHazardType;
+  String? _lastDetectionLabel;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _api = AppStateScope.of(context).apiRepository;
-    if (!_sessionStarted) {
-      _sessionStarted = true;
-      // Primary Deployment AI Model runs ONLY while Map screen is open
-      unawaited(DeploymentAiService.startMapSession(_api));
+    if (widget.isActiveTab && !_gpsInitialized) {
+      _gpsInitialized = true;
       if (_api != null && _api!.client.hasToken) {
         unawaited(FcmService.initAndRegister(api: _api!));
       }
       unawaited(_initLocation());
-      unawaited(_initBackgroundCameraLoop());
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant MainMapScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isActiveTab && widget.isActiveTab) {
+      if (!_gpsInitialized) {
+        _gpsInitialized = true;
+        unawaited(_initLocation());
+      }
+      unawaited(AppStateScope.of(context).refreshHazards());
+    } else if (oldWidget.isActiveTab && !widget.isActiveTab) {
+      // Stop deployment AI model and camera immediately when leaving the Map page
+      if (_isCameraSplitOpen) {
+        _stopCameraSplit();
+      }
     }
   }
 
@@ -75,7 +97,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
 
   Future<void> _initLocation() async {
     final enabled = await GoogleMapsService.isLocationServiceEnabled();
-    if (!enabled && mounted) {
+    if (!enabled && mounted && widget.isActiveTab) {
       final ar = AppStateScope.of(context).isArabicHint;
       await showDialog<void>(
         context: context,
@@ -108,11 +130,13 @@ class _MainMapScreenState extends State<MainMapScreen> {
     final nextCenter = osm.LatLng(pos.latitude, pos.longitude);
     setState(() => _currentCenter = nextCenter);
     _mapController.move(nextCenter, 14.5);
+    await AppStateScope.of(context).refreshHazards();
+    if (!mounted) return;
     _checkNearbyHazardsAndAlert(pos);
 
     _gpsSub?.cancel();
     _gpsSub = GoogleMapsService.watchPositionStream().listen((livePos) {
-      if (!mounted) return;
+      if (!mounted || !widget.isActiveTab) return;
       final moved = osm.LatLng(livePos.latitude, livePos.longitude);
       setState(() => _currentCenter = moved);
       _mapController.move(moved, _mapController.camera.zoom);
@@ -121,7 +145,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
   }
 
   void _checkNearbyHazardsAndAlert(gmaps.LatLng userPos) {
-    if (!mounted) return;
+    if (!mounted || !widget.isActiveTab) return;
     final appState = AppStateScope.of(context);
     if (!appState.nearbyHazardAlerts) return;
 
@@ -155,105 +179,13 @@ class _MainMapScreenState extends State<MainMapScreen> {
       );
   }
 
-  /// Runs camera in the background on a periodic timer and sends frames
-  /// to the Deployment YOLO11n model in a separate Isolate while Map is open.
-  Future<void> _initBackgroundCameraLoop() async {
-    try {
-      final cameras = await availableCameras();
-      if (cameras.isEmpty || !mounted) return;
-      final backCam = cameras.firstWhere(
-        (c) => c.lensDirection == CameraLensDirection.back,
-        orElse: () => cameras.first,
-      );
-      final controller = CameraController(
-        backCam,
-        ResolutionPreset.low,
-        enableAudio: false,
-      );
-      await controller.initialize();
-      if (!mounted) {
-        await controller.dispose();
-        return;
-      }
-      _bgCameraController = controller;
-      _bgDetectionTimer = Timer.periodic(
-        const Duration(seconds: 6),
-        (_) => unawaited(_captureAndDetectInBackground()),
-      );
-    } catch (e) {
-      debugPrint('Background camera init skipped: $e');
-    }
-  }
-
-  Future<void> _captureAndDetectInBackground() async {
-    if (!mounted ||
-        _isAnalyzingFrame ||
-        _bgCameraController == null ||
-        !_bgCameraController!.value.isInitialized) {
-      return;
-    }
-    final appState = AppStateScope.of(context);
-    if (!appState.visionDetection) return;
-
-    _isAnalyzingFrame = true;
-    try {
-      final file = await _bgCameraController!.takePicture();
-      final dataUri = await MediaPickerHelper.toUploadableUrl(file.path);
-      if (dataUri == null || !mounted) return;
-
-      final detections = await DeploymentAiService.detectFrame(
-        imageBase64: dataUri,
-        imagePath: file.path,
-        latitude: _currentCenter.latitude,
-        longitude: _currentCenter.longitude,
-        api: _api,
-      );
-
-      if (!mounted || detections.isEmpty) return;
-      final top = detections.first;
-      final isPothole = top.hazardType == 'pothole';
-      final hazardTypeLabel = isPothole ? 'Pothole' : 'Speed Bump';
-      final detectedHazard = HazardModel(
-        id: 'AI-${DateTime.now().millisecondsSinceEpoch}',
-        type: hazardTypeLabel,
-        severityLabel:
-            top.estimatedSeverity == 'high' ? 'HIGH SEVERITY' : 'MODERATE',
-        distanceText: '35 m',
-        location:
-            'Live GPS (${_currentCenter.latitude.toStringAsFixed(4)}, '
-            '${_currentCenter.longitude.toStringAsFixed(4)})',
-        confidencePercent: top.confidencePercent,
-        verificationSource: 'AI Model (${top.modelName})',
-        resolutionStatus: 'Active · Unresolved',
-        mapPosition: const Offset(0.5, 0.5),
-        isHighSeverity: isPothole,
-        isConfirmed: true,
-        imageAssetPath: file.path,
-        latitude: _currentCenter.latitude,
-        longitude: _currentCenter.longitude,
-        modelName: top.modelName,
-      );
-
-      appState.addLiveDetectedHazard(detectedHazard);
-      HazardAlertSound.playFiveSecondAlert(force: true);
-      // Automatically publish live detection as a Community Post
-      appState.addCommunityPost(
-        topic: isPothole ? 'Pothole Alert' : 'Speed Bump',
-        description:
-            'Live AI Detection (${top.confidencePercent}%): $hazardTypeLabel detected at ${_currentCenter.latitude.toStringAsFixed(4)}, ${_currentCenter.longitude.toStringAsFixed(4)}.',
-        imageAssetPath: file.path,
-      );
-    } catch (e) {
-      debugPrint('Background AI frame error: $e');
-    } finally {
-      _isAnalyzingFrame = false;
-    }
-  }
-
-  Future<void> _runLiveAiDetection() async {
-    if (_isAnalyzingFrame) return;
+  Future<void> _toggleCameraSplit() async {
     final appState = AppStateScope.of(context);
     final ar = appState.isArabicHint;
+    if (_isCameraSplitOpen) {
+      _stopCameraSplit();
+      return;
+    }
     if (!appState.visionDetection) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -270,75 +202,161 @@ class _MainMapScreenState extends State<MainMapScreen> {
         );
       return;
     }
+    setState(() {
+      _isCameraSplitOpen = true;
+      _lastDetectionLabel = null;
+    });
+    await DeploymentAiService.startMapSession(_api);
+    await _initBackgroundCameraLoop();
+  }
+
+  void _stopCameraSplit() {
+    _bgDetectionTimer?.cancel();
+    _bgDetectionTimer = null;
+    final controller = _bgCameraController;
+    _bgCameraController = null;
+    unawaited(controller?.dispose());
+    unawaited(DeploymentAiService.stopMapSession(_api));
+    if (mounted) {
+      setState(() {
+        _isCameraSplitOpen = false;
+        _isAnalyzingFrame = false;
+        _lastDetectionLabel = null;
+      });
+    }
+  }
+
+  /// Opens the device camera and sends a snapshot every 2 seconds to the
+  /// Deployment AI model ONLY while on the Map page with split view open.
+  Future<void> _initBackgroundCameraLoop() async {
+    try {
+      final cameras = await availableCameras();
+      if (cameras.isEmpty || !mounted || !_isCameraSplitOpen) return;
+      final backCam = cameras.firstWhere(
+        (c) => c.lensDirection == CameraLensDirection.back,
+        orElse: () => cameras.first,
+      );
+      final controller = CameraController(
+        backCam,
+        ResolutionPreset.low,
+        enableAudio: false,
+      );
+      await controller.initialize();
+      if (!mounted || !_isCameraSplitOpen || !widget.isActiveTab) {
+        await controller.dispose();
+        return;
+      }
+      setState(() => _bgCameraController = controller);
+      _bgDetectionTimer?.cancel();
+      _bgDetectionTimer = Timer.periodic(
+        const Duration(seconds: 2),
+        (_) => unawaited(_captureAndDetectInBackground()),
+      );
+    } catch (e) {
+      debugPrint('Background camera init skipped: $e');
+    }
+  }
+
+  Future<void> _safeDeleteFile(String path) async {
+    try {
+      final f = File(path);
+      if (await f.exists()) {
+        await f.delete();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _captureAndDetectInBackground() async {
+    if (!mounted ||
+        !widget.isActiveTab ||
+        !_isCameraSplitOpen ||
+        _isAnalyzingFrame ||
+        _bgCameraController == null ||
+        !_bgCameraController!.value.isInitialized) {
+      return;
+    }
+    final appState = AppStateScope.of(context);
+    if (!appState.visionDetection) return;
 
     setState(() => _isAnalyzingFrame = true);
+    String? tempPath;
     try {
-      final path = await MediaPickerHelper.pickFromCamera();
-      if (path == null || !mounted) return;
-      final dataUri = await MediaPickerHelper.toUploadableUrl(path);
-      if (dataUri == null || !mounted) return;
+      final file = await _bgCameraController!.takePicture();
+      tempPath = file.path;
+      final dataUri = await MediaPickerHelper.toUploadableUrl(file.path);
+      if (dataUri == null || !mounted || !_isCameraSplitOpen) {
+        await _safeDeleteFile(file.path);
+        return;
+      }
 
       final detections = await DeploymentAiService.detectFrame(
         imageBase64: dataUri,
-        imagePath: path,
+        imagePath: file.path,
         latitude: _currentCenter.latitude,
         longitude: _currentCenter.longitude,
         api: _api,
       );
 
-      if (!mounted) return;
-      if (detections.isEmpty) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              content: Text(
-                AppStrings.byBool(
-                  ar,
-                  'No hazards detected by YOLO11n model in this frame.',
-                  'لم يكتشف موديل YOLO11n أي مخاطر في هذه الصورة.',
-                ),
-              ),
-            ),
-          );
+      if (!mounted || !_isCameraSplitOpen || detections.isEmpty) {
+        // No hazard detected -> auto-remove the captured frame immediately
+        await _safeDeleteFile(file.path);
+        if (mounted) setState(() => _lastDetectionLabel = null);
         return;
       }
 
       final top = detections.first;
+      final now = DateTime.now();
+      final isCooldown = _lastAiReportAt != null &&
+          _lastAiHazardType == top.hazardType &&
+          now.difference(_lastAiReportAt!) < const Duration(seconds: 12);
+
+      if (mounted) {
+        setState(
+          () => _lastDetectionLabel =
+              '${top.className} (${top.confidencePercent}%)',
+        );
+      }
+      if (isCooldown) {
+        await _safeDeleteFile(file.path);
+        return;
+      }
+      _lastAiReportAt = now;
+      _lastAiHazardType = top.hazardType;
+
       final isPothole = top.hazardType == 'pothole';
       final hazardTypeLabel = isPothole ? 'Pothole' : 'Speed Bump';
-      final detectedHazard = HazardModel(
-        id: 'AI-${DateTime.now().millisecondsSinceEpoch}',
-        type: hazardTypeLabel,
-        severityLabel:
-            top.estimatedSeverity == 'high' ? 'HIGH SEVERITY' : 'MODERATE',
-        distanceText: '35 m',
-        location: 'Live GPS (${_currentCenter.latitude.toStringAsFixed(4)}, '
-            '${_currentCenter.longitude.toStringAsFixed(4)})',
-        confidencePercent: top.confidencePercent,
-        verificationSource: 'AI Model (${top.modelName})',
-        resolutionStatus: 'Active · Unresolved',
-        mapPosition: const Offset(0.5, 0.5),
-        isHighSeverity: isPothole,
-        isConfirmed: true,
-        imageAssetPath: path,
-        latitude: _currentCenter.latitude,
-        longitude: _currentCenter.longitude,
-        modelName: top.modelName,
-      );
+      final coordsLabel =
+          '${_currentCenter.latitude.toStringAsFixed(4)}, ${_currentCenter.longitude.toStringAsFixed(4)}';
+      final locationLabel = 'Live GPS ($coordsLabel)';
 
-      appState.addLiveDetectedHazard(detectedHazard);
-      appState.addCommunityPost(
-        topic: isPothole ? 'Pothole Alert' : 'Speed Bump',
-        description:
-            'Live AI Detection (${top.confidencePercent}%): $hazardTypeLabel detected.',
-        imageAssetPath: path,
-      );
-      Navigator.pushNamed(
-        context,
-        AppRoutes.liveDetection,
-        arguments: detectedHazard,
-      );
+      HazardAlertSound.playFiveSecondAlert(force: true);
+
+      // Persist both Map Hazard Report and public Community Post to MongoDB using base64 dataUri
+      await Future.wait([
+        appState.submitHazardReportAsync(
+          hazardType: hazardTypeLabel,
+          location: locationLabel,
+          description:
+              'AI Live Detection (${top.confidencePercent}%): $hazardTypeLabel detected.',
+          imageAssetPath: dataUri,
+          latitude: _currentCenter.latitude,
+          longitude: _currentCenter.longitude,
+        ),
+        appState.addCommunityPostAsync(
+          topic: isPothole ? 'Pothole Alert' : 'Speed Bump',
+          locationOverride: locationLabel,
+          isAiVerified: true,
+          description:
+              'Live AI Detection (${top.confidencePercent}%): $hazardTypeLabel detected at $coordsLabel.',
+          imageAssetPath: dataUri,
+        ),
+      ]);
+
+      // Remove temporary local file once encoded and uploaded
+      await _safeDeleteFile(file.path);
+    } catch (e) {
+      debugPrint('Background AI frame error: $e');
+      if (tempPath != null) await _safeDeleteFile(tempPath);
     } finally {
       if (mounted) setState(() => _isAnalyzingFrame = false);
     }
@@ -349,6 +367,13 @@ class _MainMapScreenState extends State<MainMapScreen> {
       return switch (_selectedFilterKey) {
         'potholes' => h.type.toLowerCase().contains('pothole'),
         'speed_bump' => h.type.toLowerCase().contains('speed'),
+        'near_me' => Geolocator.distanceBetween(
+              _currentCenter.latitude,
+              _currentCenter.longitude,
+              h.latitude,
+              h.longitude,
+            ) <=
+            1500,
         _ => true,
       };
     }).toList();
@@ -361,107 +386,10 @@ class _MainMapScreenState extends State<MainMapScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final visibleHazards = _filteredHazards(appState.hazards);
 
-    return Column(
+    final mapStack = Stack(
+      fit: StackFit.expand,
       children: [
-        Expanded(
-          flex: 4,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (_bgCameraController != null &&
-                  _bgCameraController!.value.isInitialized)
-                ClipRect(
-                  child: FittedBox(
-                    fit: BoxFit.cover,
-                    child: SizedBox(
-                      width:
-                          _bgCameraController!.value.previewSize?.height ?? 640,
-                      height:
-                          _bgCameraController!.value.previewSize?.width ?? 480,
-                      child: CameraPreview(_bgCameraController!),
-                    ),
-                  ),
-                )
-              else
-                Container(
-                  color: Colors.black,
-                  alignment: Alignment.center,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.videocam_off_outlined,
-                        color: Colors.white54,
-                        size: 36,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        ar
-                            ? 'جاري تشغيل الكاميرا...'
-                            : 'Starting AI camera...',
-                        style: const TextStyle(color: Colors.white70),
-                      ),
-                    ],
-                  ),
-                ),
-              Positioned(
-                left: 12,
-                right: 12,
-                top: 10,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.65),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _isAnalyzingFrame
-                                ? Icons.radar
-                                : Icons.visibility_outlined,
-                            color: _isAnalyzingFrame
-                                ? Colors.amber
-                                : Colors.greenAccent,
-                            size: 16,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            _isAnalyzingFrame
-                                ? (ar
-                                    ? 'جاري تحليل الطريق...'
-                                    : 'Analyzing frame...')
-                                : (ar
-                                    ? 'AI يراقب الطريق...'
-                                    : 'AI scanning road...'),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          flex: 6,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              FlutterMap(
+        FlutterMap(
           mapController: _mapController,
           options: MapOptions(
             initialCenter: _currentCenter,
@@ -526,26 +454,27 @@ class _MainMapScreenState extends State<MainMapScreen> {
             children: [
               _MapCircleAction(
                 tooltip: AppStrings.liveDetectionResult(ar),
-                onTap: _runLiveAiDetection,
-                child: _isAnalyzingFrame
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(
-                        Icons.add_a_photo_outlined,
-                        size: 20,
-                        color: AppColors.secondary,
-                      ),
+                onTap: _toggleCameraSplit,
+                child: Icon(
+                  _isCameraSplitOpen
+                      ? Icons.videocam_off_outlined
+                      : Icons.add_a_photo_outlined,
+                  size: 20,
+                  color: _isCameraSplitOpen
+                      ? AppColors.accentRed
+                      : AppColors.secondary,
+                ),
               ),
               const SizedBox(height: 10),
               _MapCircleAction(
                 tooltip: AppStrings.selectDirectionRoute(ar),
-                onTap: () => Navigator.pushNamed(
-                  context,
-                  AppRoutes.directionRoute,
-                ),
+                onTap: () {
+                  if (_isCameraSplitOpen) _stopCameraSplit();
+                  Navigator.pushNamed(
+                    context,
+                    AppRoutes.directionRoute,
+                  );
+                },
                 child: Image.asset(
                   AppAssets.iconDirection,
                   width: 20,
@@ -604,11 +533,17 @@ class _MainMapScreenState extends State<MainMapScreen> {
                         ),
                       ),
                       Text(
-                        AppStrings.byBool(
-                          ar,
-                          'YOLO11n AI Detector Active · Map Live',
-                          'كاشف الذكاء الاصطناعي نشط على الخريطة',
-                        ),
+                        _isCameraSplitOpen
+                            ? AppStrings.byBool(
+                                ar,
+                                'YOLO11n AI Camera Active (2s live scan)',
+                                'كاميرا الذكاء الاصطناعي نشطة (فحص كل ثانيتين)',
+                              )
+                            : AppStrings.byBool(
+                                ar,
+                                'Tap camera icon above to start AI detection',
+                                'اضغط أيقونة الكاميرا بالأعلى لتشغيل الكشف',
+                              ),
                         style: AppTextStyles.caption,
                       ),
                     ],
@@ -621,15 +556,128 @@ class _MainMapScreenState extends State<MainMapScreen> {
                 height: 42,
                 borderRadius: 14,
                 variant: AppButtonVariant.blackPill,
-                onPressed: () =>
-                    Navigator.pushNamed(context, AppRoutes.reportHazard),
+                onPressed: () {
+                  if (_isCameraSplitOpen) _stopCameraSplit();
+                  Navigator.pushNamed(context, AppRoutes.reportHazard);
+                },
               ),
             ],
           ),
         ),
+      ],
+    );
+
+    if (!_isCameraSplitOpen) {
+      return mapStack;
+    }
+
+    return Column(
+      children: [
+        Expanded(
+          flex: 4,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (_bgCameraController != null &&
+                  _bgCameraController!.value.isInitialized)
+                ClipRect(
+                  child: FittedBox(
+                    fit: BoxFit.cover,
+                    child: SizedBox(
+                      width:
+                          _bgCameraController!.value.previewSize?.height ?? 640,
+                      height:
+                          _bgCameraController!.value.previewSize?.width ?? 480,
+                      child: CameraPreview(_bgCameraController!),
+                    ),
+                  ),
+                )
+              else
+                Container(
+                  color: Colors.black,
+                  alignment: Alignment.center,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const CircularProgressIndicator(color: AppColors.primary),
+                      const SizedBox(height: 8),
+                      Text(
+                        ar
+                            ? 'جاري تشغيل الكاميرا...'
+                            : 'Starting AI camera...',
+                        style: const TextStyle(color: Colors.white70),
+                      ),
+                    ],
+                  ),
+                ),
+              Positioned(
+                left: 12,
+                right: 12,
+                top: 10,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.65),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _isAnalyzingFrame
+                                ? Icons.radar
+                                : Icons.visibility_outlined,
+                            color: _lastDetectionLabel != null
+                                ? Colors.amber
+                                : Colors.greenAccent,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            _lastDetectionLabel != null
+                                ? (ar
+                                    ? 'تم رصد: $_lastDetectionLabel'
+                                    : 'Detected: $_lastDetectionLabel')
+                                : (_isAnalyzingFrame
+                                    ? (ar
+                                        ? 'جاري فحص الصورة...'
+                                        : 'Analyzing frame...')
+                                    : (ar
+                                        ? 'AI يراقب كل ثانيتين...'
+                                        : 'AI scanning every 2s...')),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Material(
+                      color: Colors.black.withValues(alpha: 0.65),
+                      shape: const CircleBorder(),
+                      child: IconButton(
+                        iconSize: 18,
+                        padding: const EdgeInsets.all(6),
+                        constraints: const BoxConstraints(),
+                        onPressed: _stopCameraSplit,
+                        icon: const Icon(Icons.close, color: Colors.white),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
+        Expanded(flex: 6, child: mapStack),
       ],
     );
   }
