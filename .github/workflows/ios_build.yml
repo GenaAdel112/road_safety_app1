@@ -10,6 +10,7 @@ on:
       - 'ios/**'
       - 'assets/**'
       - 'pubspec.yaml'
+      - '.github/workflows/ios_build.yml'
 
 jobs:
   build-ios:
@@ -22,10 +23,11 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Install Flutter dependencies & generate iOS config
+      - name: Configure Flutter & fetch iOS artifacts
         run: |
+          flutter config --no-enable-swift-package-manager
+          flutter precache --ios
           flutter pub get
-          flutter build ios --config-only --no-codesign
 
       - name: Install CocoaPods dependencies
         working-directory: ios
