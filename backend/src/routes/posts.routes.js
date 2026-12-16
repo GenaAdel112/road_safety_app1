@@ -1,5 +1,5 @@
 const router = require('express').Router();
-const { Post, Reaction } = require('../models');
+const { Post, Reaction, User } = require('../models');
 const { authenticate, requireAdmin } = require('../middleware/auth');
 const { asyncHandler, httpError, pick, parsePage, requireId, oneOf } = require('../utils/http');
 const C = require('../config/constants');
@@ -77,6 +77,18 @@ router.patch('/:id/review', authenticate, requireAdmin, asyncHandler(async (req,
   res.json({ post });
 }));
 
+// PATCH /api/posts/:id  (owner or admin edits post)
+router.patch('/:id', authenticate, asyncHandler(async (req, res) => {
+  const post = await Post.findById(requireId(req.params.id));
+  if (!post || (String(post.user) !== String(req.user._id) && req.user.role !== 'admin')) {
+    throw httpError(404, 'Post not found');
+  }
+  const updates = pick(req.body, ['content', 'postType', 'mediaUrl', 'mediaType', 'location', 'visibility', 'hazardTag']);
+  Object.assign(post, updates);
+  await post.save();
+  res.json({ post });
+}));
+
 // DELETE /api/posts/:id  (owner or admin)
 router.delete('/:id', authenticate, asyncHandler(async (req, res) => {
   const post = await Post.findById(requireId(req.params.id));
@@ -102,21 +114,37 @@ router.put('/:id/reaction', authenticate, asyncHandler(async (req, res) => {
   const reactionType = oneOf(req.body.reactionType, C.REACTION_TYPES, 'reactionType');
   const post = await Post.findOne({ _id: requireId(req.params.id), ...visibleTo(req.user) });
   if (!post) throw httpError(404, 'Post not found');
+  const existing = await Reaction.findOne({ user: req.user._id, post: post._id, reactionType });
   const reaction = await Reaction.findOneAndUpdate(
     { user: req.user._id, post: post._id, reactionType },
     { reactionDate: new Date() },
     { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true }
   );
-  res.json({ reaction });
+  if (!existing && reactionType === 'helpful') {
+    await User.updateOne({ _id: req.user._id }, { $inc: { reputationScore: 1 } });
+    if (String(post.user) !== String(req.user._id)) {
+      await User.updateOne({ _id: post.user }, { $inc: { reputationScore: 2 } });
+    }
+  }
+  const me = await User.findById(req.user._id).select('reputationScore').lean();
+  res.json({ reaction, reputationScore: me?.reputationScore ?? req.user.reputationScore });
 }));
 
 router.delete('/:id/reaction', authenticate, asyncHandler(async (req, res) => {
   const filter = { user: req.user._id, post: requireId(req.params.id) };
-  if (req.query.reactionType || req.body?.reactionType) {
-    filter.reactionType = oneOf(req.query.reactionType || req.body.reactionType, C.REACTION_TYPES, 'reactionType');
+  const rt = req.query.reactionType || req.body?.reactionType;
+  if (rt) {
+    filter.reactionType = oneOf(rt, C.REACTION_TYPES, 'reactionType');
   }
-  await Reaction.deleteOne(filter);
-  res.json({ deleted: true });
+  const deleted = await Reaction.findOneAndDelete(filter);
+  if (deleted && deleted.reactionType === 'helpful') {
+    await User.updateOne(
+      { _id: req.user._id, reputationScore: { $gt: 0 } },
+      { $inc: { reputationScore: -1 } }
+    );
+  }
+  const me = await User.findById(req.user._id).select('reputationScore').lean();
+  res.json({ deleted: true, reputationScore: me?.reputationScore ?? req.user.reputationScore });
 }));
 
 module.exports = router;

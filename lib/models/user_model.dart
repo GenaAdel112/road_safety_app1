@@ -39,6 +39,12 @@ class UserModel {
     String? password,
     String? avatarAssetPath,
     bool clearAvatar = false,
+    int? score,
+    int? monthlyVerified,
+    double? monthlyProgress,
+    int? postsCount,
+    String? likesLabel,
+    int? approvedCount,
   }) {
     return UserModel(
       fullName: fullName ?? this.fullName,
@@ -49,12 +55,12 @@ class UserModel {
       password: password ?? this.password,
       avatarAssetPath:
           clearAvatar ? null : (avatarAssetPath ?? this.avatarAssetPath),
-      score: score,
-      monthlyVerified: monthlyVerified,
-      monthlyProgress: monthlyProgress,
-      postsCount: postsCount,
-      likesLabel: likesLabel,
-      approvedCount: approvedCount,
+      score: score ?? this.score,
+      monthlyVerified: monthlyVerified ?? this.monthlyVerified,
+      monthlyProgress: monthlyProgress ?? this.monthlyProgress,
+      postsCount: postsCount ?? this.postsCount,
+      likesLabel: likesLabel ?? this.likesLabel,
+      approvedCount: approvedCount ?? this.approvedCount,
     );
   }
 }

@@ -1,6 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:road_safety_app/constants/app_dimensions.dart';
+import 'package:road_safety_app/data/api_client.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/state/app_state.dart';
@@ -30,6 +31,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final _cityController = TextEditingController();
 
   bool _agreed = false;
+  bool _isSubmitting = false;
 
   @override
   void dispose() {
@@ -42,8 +44,10 @@ class _SignUpScreenState extends State<SignUpScreen> {
     super.dispose();
   }
 
-  void _submit() {
-    final ar = AppStateScope.of(context).isArabicHint;
+  Future<void> _submit() async {
+    if (_isSubmitting) return;
+    final appState = AppStateScope.of(context);
+    final ar = appState.isArabicHint;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     if (!_agreed) {
       ScaffoldMessenger.of(context)
@@ -62,19 +66,48 @@ class _SignUpScreenState extends State<SignUpScreen> {
       return;
     }
 
-    AppStateScope.of(context).signUp(
-      fullName: _nameController.text,
-      password: _passwordController.text,
-      email: _emailController.text,
-      phoneNumber: _phoneController.text,
-      dateOfBirth: _dobController.text,
-      city: _cityController.text,
-    );
-    Navigator.pushNamedAndRemoveUntil(
-      context,
-      AppRoutes.mainShell,
-      (_) => false,
-    );
+    setState(() => _isSubmitting = true);
+    try {
+      await appState.signUpAsync(
+        fullName: _nameController.text,
+        password: _passwordController.text,
+        email: _emailController.text,
+        phoneNumber: _phoneController.text,
+        dateOfBirth: _dobController.text,
+        city: _cityController.text,
+      );
+      if (!mounted) return;
+      Navigator.pushNamedAndRemoveUntil(
+        context,
+        AppRoutes.mainShell,
+        (_) => false,
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      final details = e.fields != null && e.fields!.isNotEmpty
+          ? e.fields!.values.first.toString()
+          : e.message;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(details)));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              AppStrings.byBool(
+                ar,
+                'Could not connect to the server. Please check your internet connection.',
+                'تعذر الاتصال بالسيرفر. تأكد من اتصالك بالإنترنت.',
+              ),
+            ),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
   }
 
   @override

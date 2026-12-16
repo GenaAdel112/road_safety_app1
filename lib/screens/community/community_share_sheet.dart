@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:road_safety_app/config/api_config.dart';
 import 'package:road_safety_app/constants/app_assets.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class CommunityShareSheet extends StatelessWidget {
   const CommunityShareSheet({
@@ -30,6 +33,60 @@ class CommunityShareSheet extends StatelessWidget {
     );
   }
 
+  String get _postLink => '${ApiConfig.baseUrl}/posts/$postId';
+
+  String get _shareMessage => '$postDescription\n\n$_postLink';
+
+  Future<void> _shareWhatsApp(BuildContext context, bool ar) async {
+    final appState = AppStateScope.of(context);
+    final waUrl = Uri.parse(
+      'https://wa.me/?text=${Uri.encodeComponent(_shareMessage)}',
+    );
+    appState.incrementSharePost(postId);
+    Navigator.pop(context);
+
+    final launched = await launchUrl(
+      waUrl,
+      mode: LaunchMode.externalApplication,
+    );
+    if (!launched && context.mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              AppStrings.byBool(
+                ar,
+                'Could not open WhatsApp on this device.',
+                'تعذر فتح واتساب على هذا الجهاز.',
+              ),
+            ),
+          ),
+        );
+    }
+  }
+
+  Future<void> _copyLink(BuildContext context, bool ar) async {
+    final appState = AppStateScope.of(context);
+    await Clipboard.setData(ClipboardData(text: _postLink));
+    appState.incrementSharePost(postId);
+    if (!context.mounted) return;
+    Navigator.pop(context);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            AppStrings.byBool(
+              ar,
+              'Hazard link copied to clipboard!',
+              'تم نسخ رابط البلاغ!',
+            ),
+          ),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -40,26 +97,12 @@ class CommunityShareSheet extends StatelessWidget {
       _ShareTarget(
         label: AppStrings.byBool(ar, 'Whatsapp', 'واتساب'),
         assetPath: AppAssets.shareWhatsapp,
-      ),
-      _ShareTarget(
-        label: AppStrings.byBool(ar, 'Messenger', 'ماسنجر'),
-        assetPath: AppAssets.shareMessenger,
-      ),
-      _ShareTarget(
-        label: AppStrings.byBool(ar, 'Telegram', 'تيليجرام'),
-        assetPath: AppAssets.shareTelegram,
-      ),
-      _ShareTarget(
-        label: AppStrings.byBool(ar, 'TikTok', 'تيك توك'),
-        assetPath: AppAssets.shareTiktok,
-      ),
-      _ShareTarget(
-        label: AppStrings.byBool(ar, 'Nearby\nShare', 'مشاركة\nقريبة'),
-        assetPath: AppAssets.shareNearby,
+        isCopy: false,
       ),
       _ShareTarget(
         label: AppStrings.byBool(ar, 'Copy Link', 'نسخ الرابط'),
         assetPath: AppAssets.shareCopy,
+        isCopy: true,
       ),
     ];
 
@@ -101,34 +144,14 @@ class CommunityShareSheet extends StatelessWidget {
           ),
           const SizedBox(height: 18),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: targets.map((target) {
               return Expanded(
                 child: InkWell(
-                  onTap: () {
-                    appState.incrementSharePost(postId);
-                    Navigator.pop(context);
-                    ScaffoldMessenger.of(context)
-                      ..hideCurrentSnackBar()
-                      ..showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            target.assetPath == AppAssets.shareCopy
-                                ? AppStrings.byBool(
-                                    ar,
-                                    'Hazard link copied to clipboard!',
-                                    'تم نسخ رابط البلاغ!',
-                                  )
-                                : AppStrings.byBool(
-                                    ar,
-                                    'Shared road update via ${target.label.replaceAll('\n', ' ')}',
-                                    'تمت المشاركة عبر ${target.label.replaceAll('\n', ' ')}',
-                                  ),
-                          ),
-                        ),
-                      );
-                  },
+                  onTap: () => target.isCopy
+                      ? _copyLink(context, ar)
+                      : _shareWhatsApp(context, ar),
                   borderRadius: BorderRadius.circular(12),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 4),
@@ -165,8 +188,13 @@ class CommunityShareSheet extends StatelessWidget {
 }
 
 class _ShareTarget {
-  const _ShareTarget({required this.label, required this.assetPath});
+  const _ShareTarget({
+    required this.label,
+    required this.assetPath,
+    required this.isCopy,
+  });
 
   final String label;
   final String assetPath;
+  final bool isCopy;
 }

@@ -17,6 +17,18 @@ subprojects {
 }
 subprojects {
     project.evaluationDependsOn(":app")
+    plugins.withId("com.android.library") {
+        dependencies {
+            add("implementation", "androidx.concurrent:concurrent-futures:1.2.0")
+        }
+        if (project.name == "onnxruntime") {
+            extensions.configure<com.android.build.api.variant.LibraryAndroidComponentsExtension>("androidComponents") {
+                finalizeDsl { ext ->
+                    ext.compileSdk = 36
+                }
+            }
+        }
+    }
 }
 
 tasks.register<Delete>("clean") {

@@ -6,6 +6,8 @@ import 'package:road_safety_app/screens/community/community_share_sheet.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
+import 'package:road_safety_app/utils/media_picker_helper.dart';
+import 'package:road_safety_app/widgets/app_asset_image.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
 import 'package:road_safety_app/widgets/community_post_card.dart';
 
@@ -247,6 +249,166 @@ class _CommunityScreenState extends State<CommunityScreen> {
                           context,
                           AppRoutes.liveDetection,
                         ),
+                        onEditTap: () async {
+                          final controller =
+                              TextEditingController(text: post.description);
+                          String selectedTag = post.tag;
+                          String? pickedImage = post.imageAssetPath;
+                          final saved = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => StatefulBuilder(
+                              builder: (ctx, setDialogState) => AlertDialog(
+                                title: Text(ar ? 'تعديل المنشور' : 'Edit Post'),
+                                content: SingleChildScrollView(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      DropdownButtonFormField<String>(
+                                        initialValue: const [
+                                          'Pothole',
+                                          'Speed bump',
+                                          'Others',
+                                        ].contains(selectedTag)
+                                            ? selectedTag
+                                            : 'Others',
+                                        items: const [
+                                          DropdownMenuItem(
+                                            value: 'Pothole',
+                                            child: Text('Pothole'),
+                                          ),
+                                          DropdownMenuItem(
+                                            value: 'Speed bump',
+                                            child: Text('Speed bump'),
+                                          ),
+                                          DropdownMenuItem(
+                                            value: 'Others',
+                                            child: Text('Others'),
+                                          ),
+                                        ],
+                                        onChanged: (v) {
+                                          if (v != null) {
+                                            setDialogState(
+                                                () => selectedTag = v);
+                                          }
+                                        },
+                                      ),
+                                      const SizedBox(height: 10),
+                                      TextField(
+                                        controller: controller,
+                                        maxLines: 3,
+                                        decoration: InputDecoration(
+                                          hintText: ar
+                                              ? 'اكتب التحديث الجديد...'
+                                              : 'Enter updated post text...',
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      if (pickedImage != null &&
+                                          pickedImage!.isNotEmpty)
+                                        ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          child: AppAssetImage(
+                                            assetPath: pickedImage!,
+                                            height: 110,
+                                            width: double.infinity,
+                                            fit: BoxFit.cover,
+                                          ),
+                                        ),
+                                      const SizedBox(height: 8),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: OutlinedButton.icon(
+                                              onPressed: () async {
+                                                final p =
+                                                    await MediaPickerHelper
+                                                        .pickFromCamera();
+                                                if (p != null) {
+                                                  setDialogState(
+                                                      () => pickedImage = p);
+                                                }
+                                              },
+                                              icon: const Icon(
+                                                  Icons.photo_camera_outlined,
+                                                  size: 18),
+                                              label: Text(
+                                                  ar ? 'كاميرا' : 'Camera'),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: OutlinedButton.icon(
+                                              onPressed: () async {
+                                                final p =
+                                                    await MediaPickerHelper
+                                                        .pickFromGallery();
+                                                if (p != null) {
+                                                  setDialogState(
+                                                      () => pickedImage = p);
+                                                }
+                                              },
+                                              icon: const Icon(
+                                                  Icons.photo_library_outlined,
+                                                  size: 18),
+                                              label: Text(
+                                                  ar ? 'المعرض' : 'Gallery'),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: Text(ar ? 'إلغاء' : 'Cancel'),
+                                  ),
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    child: Text(ar ? 'حفظ' : 'Save'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                          if (saved == true &&
+                              controller.text.trim().isNotEmpty) {
+                            appState.editCommunityPost(
+                              postId: post.id,
+                              newDescription: controller.text,
+                              newTag: selectedTag,
+                              newImagePath: pickedImage,
+                            );
+                          }
+                        },
+                        onDeleteTap: () async {
+                          final confirm = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: Text(ar ? 'حذف المنشور' : 'Delete Post'),
+                              content: Text(
+                                ar
+                                    ? 'هل أنت متأكد من حذف هذا المنشور؟'
+                                    : 'Are you sure you want to delete this post?',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: Text(ar ? 'إلغاء' : 'Cancel'),
+                                ),
+                                TextButton(
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                  child: Text(ar ? 'حذف' : 'Delete'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirm == true) {
+                            appState.deleteCommunityPost(post.id);
+                          }
+                        },
                       );
                     },
                   ),

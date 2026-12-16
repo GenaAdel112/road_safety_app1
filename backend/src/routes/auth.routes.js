@@ -29,10 +29,68 @@ router.post('/login', asyncHandler(async (req, res) => {
     : { $or: [{ email: lower }, { username: lower }, { phoneNumber: normalizedPhone }] };
 
   const user = await User.findOne(query).select('+password');
-  if (!user || !(await user.comparePassword(password))) throw httpError(401, 'Invalid email or password');
+  if (!user) throw httpError(404, 'This email or account is not registered. Please sign up first.');
+  if (!user.password) throw httpError(400, `Please sign in with ${user.authProvider || 'social login'}.`);
+  if (!(await user.comparePassword(password))) throw httpError(401, 'Incorrect password.');
   if (user.accountStatus !== 'active') throw httpError(403, `Account is ${user.accountStatus}`);
   await User.updateOne({ _id: user._id }, { lastLogin: new Date() });
   res.json({ token: signToken(user), user });
+}));
+
+// GET /api/auth/social/accounts?provider=google|facebook
+router.get('/social/accounts', asyncHandler(async (req, res) => {
+  const provider = String(req.query.provider || '').toLowerCase();
+  const filter = provider === 'google' || provider === 'facebook'
+    ? { $or: [{ authProvider: provider }, { [`socialIds.${provider}`]: { $exists: true, $ne: null } }] }
+    : {};
+  const users = await User.find(filter)
+    .select('fullName email username profileImage authProvider')
+    .sort({ lastLogin: -1, registrationDate: -1 })
+    .limit(5)
+    .lean();
+  res.json({ accounts: users });
+}));
+
+// POST /api/auth/social  { provider: "google"|"facebook", email, fullName, providerId? }
+router.post('/social', asyncHandler(async (req, res) => {
+  const provider = requireString(req.body.provider, 'provider').toLowerCase().trim();
+  if (provider !== 'google' && provider !== 'facebook') {
+    throw httpError(400, 'provider must be google or facebook');
+  }
+  const email = requireString(req.body.email, 'email').toLowerCase().trim();
+  const fullName = requireString(req.body.fullName, 'fullName').trim();
+  const providerId = typeof req.body.providerId === 'string' && req.body.providerId.trim()
+    ? req.body.providerId.trim()
+    : `${provider}_${email}`;
+
+  let user = await User.findOne({
+    $or: [{ email }, { [`socialIds.${provider}`]: providerId }],
+  });
+  let isNewUser = false;
+
+  if (user) {
+    if (user.accountStatus !== 'active') throw httpError(403, `Account is ${user.accountStatus}`);
+    user.socialIds = { ...(user.socialIds || {}), [provider]: providerId };
+    user.lastLogin = new Date();
+    await user.save();
+  } else {
+    isNewUser = true;
+    const base = email.split('@')[0].toLowerCase().replace(/[^a-z0-9_.]/g, '');
+    const suffix = Math.floor(1000 + Math.random() * 9000);
+    const username = `${base.length >= 3 ? base.slice(0, 20) : 'rs_user'}_${suffix}`;
+    user = await User.create({
+      username,
+      email,
+      fullName,
+      authProvider: provider,
+      socialIds: { [provider]: providerId },
+      city: 'Aswan',
+      role: 'user',
+      lastLogin: new Date(),
+    });
+  }
+
+  res.status(isNewUser ? 201 : 200).json({ token: signToken(user), user, isNewUser });
 }));
 
 router.get('/me', authenticate, (req, res) => res.json({ user: req.user }));
@@ -71,6 +129,20 @@ router.patch('/me/settings', authenticate, asyncHandler(async (req, res) => {
     { returnDocument: 'after', runValidators: true }
   );
   res.json({ user, settings: user.settings });
+}));
+
+// POST /api/auth/me/fcm-token  { token }  (register device token for FCM push)
+router.post('/me/fcm-token', authenticate, asyncHandler(async (req, res) => {
+  const token = requireString(req.body.token, 'token').trim();
+  await User.updateOne({ _id: req.user._id }, { $addToSet: { deviceTokens: token } });
+  res.json({ registered: true });
+}));
+
+// DELETE /api/auth/me/fcm-token  { token }
+router.delete('/me/fcm-token', authenticate, asyncHandler(async (req, res) => {
+  const token = requireString(req.body?.token || req.query?.token, 'token').trim();
+  await User.updateOne({ _id: req.user._id }, { $pull: { deviceTokens: token } });
+  res.json({ removed: true });
 }));
 
 // GET /api/auth/me/stats  (Profile & Dashboard stats computed from MongoDB)

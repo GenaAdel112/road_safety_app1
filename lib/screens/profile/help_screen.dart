@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:road_safety_app/constants/app_assets.dart';
 import 'package:road_safety_app/constants/app_dimensions.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
@@ -176,20 +177,33 @@ class HelpScreen extends StatelessWidget {
                         'تواصل مع الدعم',
                       ),
                       borderRadius: 14,
-                      onPressed: () {
-                        ScaffoldMessenger.of(context)
-                          ..hideCurrentSnackBar()
-                          ..showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                AppStrings.byBool(
-                                  ar,
-                                  'Gmail API Used — Support email ready via support@roadsafety.app',
-                                  'تم استخدام Gmail API — جاهز لإرسال رسالة الدعم عبر support@roadsafety.app',
+                      onPressed: () async {
+                        final emailUri = Uri(
+                          scheme: 'mailto',
+                          path: 'RoadSafety@gmail.com',
+                          queryParameters: const {
+                            'subject': 'RoadSafety App Support',
+                          },
+                        );
+                        final launched = await launchUrl(
+                          emailUri,
+                          mode: LaunchMode.externalApplication,
+                        );
+                        if (!launched && context.mounted) {
+                          ScaffoldMessenger.of(context)
+                            ..hideCurrentSnackBar()
+                            ..showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  AppStrings.byBool(
+                                    ar,
+                                    'Could not open email app. Please email RoadSafety@gmail.com',
+                                    'تعذر فتح تطبيق البريد. يرجى مراسلة RoadSafety@gmail.com',
+                                  ),
                                 ),
                               ),
-                            ),
-                          );
+                            );
+                        }
                       },
                     ),
                   ],

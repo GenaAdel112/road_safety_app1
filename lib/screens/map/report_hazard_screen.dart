@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:road_safety_app/constants/app_assets.dart';
 import 'package:road_safety_app/constants/app_dimensions.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
@@ -6,6 +7,7 @@ import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
+import 'package:road_safety_app/widgets/app_asset_image.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
 import 'package:road_safety_app/widgets/app_text_fields.dart';
 import 'package:road_safety_app/widgets/photo_capture_sheet.dart';
@@ -88,7 +90,7 @@ class _ReportHazardScreenState extends State<ReportHazardScreen> {
     }
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     final ar = AppStateScope.of(context).isArabicHint;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     if (!_confirmedAccurate) {
@@ -108,11 +110,30 @@ class _ReportHazardScreenState extends State<ReportHazardScreen> {
       return;
     }
 
+    double lat = 24.0889;
+    double lng = 32.8998;
+    try {
+      final perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.always ||
+          perm == LocationPermission.whileInUse) {
+        final pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            timeLimit: Duration(seconds: 3),
+          ),
+        );
+        lat = pos.latitude;
+        lng = pos.longitude;
+      }
+    } catch (_) {}
+
+    if (!mounted) return;
     AppStateScope.of(context).submitHazardReport(
       hazardType: _selectedType,
       location: _locationController.text,
       description: _descriptionController.text,
       imageAssetPath: _selectedPhotoAsset,
+      latitude: lat,
+      longitude: lng,
     );
     Navigator.pushReplacementNamed(context, AppRoutes.postSubmitted);
   }
@@ -309,8 +330,8 @@ class _ReportHazardScreenState extends State<ReportHazardScreen> {
                           children: [
                             ClipRRect(
                               borderRadius: BorderRadius.circular(12),
-                              child: Image.asset(
-                                _selectedPhotoAsset!,
+                              child: AppAssetImage(
+                                assetPath: _selectedPhotoAsset!,
                                 width: double.infinity,
                                 fit: BoxFit.fitWidth,
                               ),

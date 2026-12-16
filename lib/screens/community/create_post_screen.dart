@@ -6,6 +6,7 @@ import 'package:road_safety_app/screens/community/create_post_gallery_sheet.dart
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
+import 'package:road_safety_app/widgets/app_asset_image.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
 import 'package:road_safety_app/widgets/photo_capture_sheet.dart';
 import 'package:road_safety_app/widgets/road_safety_app_bar.dart';
@@ -214,8 +215,8 @@ class _CreatePostScreenState extends State<CreatePostScreen> {
                         children: [
                           ClipRRect(
                             borderRadius: BorderRadius.circular(16),
-                            child: Image.asset(
-                              _selectedPhotoAsset!,
+                            child: AppAssetImage(
+                              assetPath: _selectedPhotoAsset!,
                               width: double.infinity,
                               fit: BoxFit.fitWidth,
                             ),

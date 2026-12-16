@@ -1,7 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart' as osm;
 import 'package:road_safety_app/constants/app_assets.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
+import 'package:road_safety_app/screens/map/map_hazard_details_sheet.dart';
+import 'package:road_safety_app/services/google_maps_service.dart';
+import 'package:road_safety_app/services/route_hazard_graph.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
@@ -34,6 +39,29 @@ class _AlertScreenState extends State<AlertScreen> {
     final appState = AppStateScope.of(context);
     final ar = appState.isArabicHint;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final arg = ModalRoute.of(context)?.settings.arguments;
+    final scoredRoute = arg is ScoredRouteResult ? arg : null;
+    final routePoints = scoredRoute?.route.points
+            .map((p) => osm.LatLng(p.latitude, p.longitude))
+            .toList() ??
+        [
+          osm.LatLng(
+            GoogleMapsService.defaultAswanCenter.latitude,
+            GoogleMapsService.defaultAswanCenter.longitude,
+          ),
+          const osm.LatLng(24.095, 32.905),
+        ];
+    final routeHazards = (scoredRoute != null &&
+            scoredRoute.hazardsOnRoute.isNotEmpty)
+        ? scoredRoute.hazardsOnRoute
+        : appState.hazards;
+    final filteredHazards = routeHazards.where((h) {
+      return switch (_selectedFilterKey) {
+        'potholes' => h.type.toLowerCase().contains('pothole'),
+        'speed_bump' => h.type.toLowerCase().contains('speed'),
+        _ => true,
+      };
+    }).toList();
 
     return Scaffold(
       body: SafeArea(
@@ -46,19 +74,43 @@ class _AlertScreenState extends State<AlertScreen> {
                   return Stack(
                     fit: StackFit.expand,
                     children: [
-                      Image.asset(
-                        AppAssets.mapAlertRoute,
-                        fit: BoxFit.cover,
-                      ),
-                      Positioned(
-                        left: constraints.maxWidth * 0.47,
-                        top: constraints.maxHeight * 0.28,
-                        child: const HazardPinWidget(isHighSeverity: true),
-                      ),
-                      Positioned(
-                        left: constraints.maxWidth * 0.44,
-                        top: constraints.maxHeight * 0.65,
-                        child: const HazardPinWidget(isHighSeverity: false),
+                      FlutterMap(
+                        options: MapOptions(
+                          initialCenter: routePoints.first,
+                          initialZoom: 14.0,
+                        ),
+                        children: [
+                          TileLayer(
+                            urlTemplate:
+                                'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                            userAgentPackageName: 'com.roadsafety.app',
+                          ),
+                          PolylineLayer(
+                            polylines: [
+                              Polyline(
+                                points: routePoints,
+                                color: AppColors.primary,
+                                strokeWidth: 5.5,
+                              ),
+                            ],
+                          ),
+                          MarkerLayer(
+                            markers: filteredHazards.map((h) {
+                              return Marker(
+                                point: osm.LatLng(h.latitude, h.longitude),
+                                width: 36,
+                                height: 36,
+                                child: HazardPinWidget(
+                                  isHighSeverity: h.isHighSeverity,
+                                  onTap: () => MapHazardDetailsSheet.show(
+                                    context,
+                                    hazard: h,
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ],
                       ),
                       // Back button matching other screens + Filter chips
                       Positioned(

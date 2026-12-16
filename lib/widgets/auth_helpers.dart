@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_facebook_auth/flutter_facebook_auth.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:road_safety_app/data/api_client.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/state/app_state.dart';
@@ -317,27 +321,122 @@ class CheckEmailTemplate extends StatelessWidget {
   }
 }
 
-/// Shared sign-in completion helper for social buttons.
-void completeSocialAuth(BuildContext context, String provider) {
-  final ar = AppStateScope.of(context).isArabicHint;
-  AppStateScope.of(context).login(
-    identifier: 'johndoe@gmail.com',
-    password: 'social_login',
-  );
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        content: Text(
-          ar
-              ? 'تم تسجيل الدخول باستخدام $provider (محاكاة)'
-              : 'Signed in with $provider (simulated)',
-        ),
-      ),
+final GoogleSignIn _googleSignIn = GoogleSignIn(
+  scopes: const ['email', 'profile'],
+);
+
+/// Launches native Google Sign-In or Facebook Login SDK and authenticates
+/// the selected account against MongoDB (`POST /api/auth/social`).
+Future<void> completeSocialAuth(BuildContext context, String provider) async {
+  final appState = AppStateScope.of(context);
+  final ar = appState.isArabicHint;
+
+  try {
+    String? email;
+    String? fullName;
+    String? providerId;
+
+    if (provider.toLowerCase() == 'google') {
+      // Force account chooser to appear so user can pick any Google account on device
+      await _googleSignIn.signOut();
+      final account = await _googleSignIn.signIn();
+      if (account == null) return; // User cancelled native picker
+      email = account.email;
+      fullName = (account.displayName ?? '').trim().isNotEmpty
+          ? account.displayName!.trim()
+          : account.email.split('@').first;
+      providerId = account.id;
+    } else if (provider.toLowerCase() == 'facebook') {
+      final result = await FacebookAuth.instance.login(
+        permissions: const ['email', 'public_profile'],
+      );
+      if (result.status == LoginStatus.cancelled) return;
+      if (result.status != LoginStatus.success) {
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                result.message ??
+                    (ar
+                        ? 'فشل تسجيل الدخول عبر فيسبوك.'
+                        : 'Facebook login failed.'),
+              ),
+            ),
+          );
+        return;
+      }
+      final userData = await FacebookAuth.instance.getUserData(
+        fields: 'name,email,id',
+      );
+      email = userData['email']?.toString();
+      fullName = userData['name']?.toString();
+      providerId = userData['id']?.toString();
+      if ((email == null || email.isEmpty) &&
+          providerId != null &&
+          providerId.isNotEmpty) {
+        email = 'fb_$providerId@facebook.local';
+      }
+      if (email == null || email.isEmpty) {
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                ar
+                    ? 'حساب فيسبوك لا يحتوي على بريد إلكتروني متاح.'
+                    : 'Facebook account did not provide an email address.',
+              ),
+            ),
+          );
+        return;
+      }
+    }
+
+    if (email == null || fullName == null || !context.mounted) return;
+
+    await appState.socialLoginAsync(
+      provider: provider,
+      email: email,
+      fullName: fullName,
+      providerId: providerId,
     );
-  Navigator.pushNamedAndRemoveUntil(
-    context,
-    AppRoutes.mainShell,
-    (_) => false,
-  );
+
+    if (!context.mounted) return;
+    Navigator.pushNamedAndRemoveUntil(
+      context,
+      AppRoutes.mainShell,
+      (_) => false,
+    );
+  } on PlatformException catch (e) {
+    if (!context.mounted) return;
+    final msg = e.code == 'sign_in_failed'
+        ? (ar
+            ? 'تسجيل الدخول بجوجل يحتاج ربط SHA-1 في Google Cloud Console (رمز الخطأ: ${e.message ?? e.code}).'
+            : 'Google Sign-In requires OAuth setup in Google Cloud Console (${e.message ?? e.code}).')
+        : (e.message ?? e.code);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
+  } on ApiException catch (e) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(e.message)));
+  } catch (e) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            ar
+                ? 'تعذر تسجيل الدخول عبر $provider: $e'
+                : 'Could not sign in with $provider: $e',
+          ),
+        ),
+      );
+  }
 }

@@ -1,8 +1,12 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:road_safety_app/constants/app_assets.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 
-/// Centralized image constructor wrapper for bundled assets.
+/// Centralized image widget supporting bundled assets, local files,
+/// `http(s)://` URLs, and `data:image/...;base64,...` URIs.
 class AppAssetImage extends StatelessWidget {
   const AppAssetImage({
     super.key,
@@ -19,14 +23,7 @@ class AppAssetImage extends StatelessWidget {
   final BoxFit fit;
   final double borderRadius;
 
-  @override
-  Widget build(BuildContext context) {
-    final image = Image.asset(
-      assetPath,
-      width: width,
-      height: height,
-      fit: fit,
-      errorBuilder: (_, _, _) => Container(
+  Widget _errorFallback() => Container(
         width: width,
         height: height,
         color: AppColors.avatarGreyBg,
@@ -35,9 +32,63 @@ class AppAssetImage extends StatelessWidget {
           Icons.image_not_supported_outlined,
           color: AppColors.mutedSlate,
         ),
-      ),
-    );
+      );
 
+  Widget _buildImage() {
+    final path = assetPath.trim();
+    if (path.startsWith('http://') || path.startsWith('https://')) {
+      return Image.network(
+        path,
+        width: width,
+        height: height,
+        fit: fit,
+        errorBuilder: (_, _, _) => _errorFallback(),
+      );
+    }
+
+    if (path.startsWith('data:image/')) {
+      final commaIdx = path.indexOf(',');
+      if (commaIdx != -1) {
+        try {
+          final bytes = base64Decode(path.substring(commaIdx + 1));
+          return Image.memory(
+            bytes,
+            width: width,
+            height: height,
+            fit: fit,
+            errorBuilder: (_, _, _) => _errorFallback(),
+          );
+        } catch (_) {
+          return _errorFallback();
+        }
+      }
+    }
+
+    if (!path.startsWith('assets/')) {
+      final file = File(path);
+      if (file.existsSync()) {
+        return Image.file(
+          file,
+          width: width,
+          height: height,
+          fit: fit,
+          errorBuilder: (_, _, _) => _errorFallback(),
+        );
+      }
+    }
+
+    return Image.asset(
+      path,
+      width: width,
+      height: height,
+      fit: fit,
+      errorBuilder: (_, _, _) => _errorFallback(),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final image = _buildImage();
     if (borderRadius <= 0) return image;
     return ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),
@@ -63,7 +114,9 @@ class ProfileAvatarWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final path = avatarAssetPath ?? AppAssets.avatarPlaceholder;
+    final path = (avatarAssetPath != null && avatarAssetPath!.trim().isNotEmpty)
+        ? avatarAssetPath!
+        : AppAssets.avatarPlaceholder;
     return GestureDetector(
       onTap: onTap,
       child: SizedBox(
@@ -80,8 +133,8 @@ class ProfileAvatarWidget extends StatelessWidget {
                 shape: BoxShape.circle,
               ),
               child: ClipOval(
-                child: Image.asset(
-                  path,
+                child: AppAssetImage(
+                  assetPath: path,
                   width: size,
                   height: size,
                   fit: BoxFit.cover,

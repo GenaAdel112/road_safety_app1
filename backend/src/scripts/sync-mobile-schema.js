@@ -15,6 +15,16 @@ async function run() {
   await M.Reaction.syncIndexes();
   console.log('Synced Reaction indexes');
 
+  // 1b. Ensure User.phoneNumber index is sparse (for Google/Facebook accounts without phone)
+  const userIndexes = await M.User.collection.indexes();
+  const phoneIdx = userIndexes.find((idx) => idx.name === 'phoneNumber_1');
+  if (phoneIdx && !phoneIdx.sparse) {
+    await M.User.collection.dropIndex('phoneNumber_1');
+    console.log('Dropped non-sparse index: users.phoneNumber_1');
+  }
+  await M.User.syncIndexes();
+  console.log('Synced User indexes');
+
   // 2. Seed FAQs only if collection is empty
   const faqCount = await M.Faq.countDocuments();
   if (faqCount === 0) {

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:road_safety_app/constants/app_assets.dart';
+import 'package:road_safety_app/data/api_client.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/state/app_state.dart';
@@ -23,6 +24,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _identifierController = TextEditingController();
   final _passwordController = TextEditingController();
+  bool _isSubmitting = false;
 
   @override
   void dispose() {
@@ -31,17 +33,61 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  void _submit() {
+  Future<void> _submit() async {
+    if (_isSubmitting) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    AppStateScope.of(context).login(
-      identifier: _identifierController.text,
-      password: _passwordController.text,
-    );
-    Navigator.pushNamedAndRemoveUntil(
-      context,
-      AppRoutes.mainShell,
-      (_) => false,
-    );
+
+    final appState = AppStateScope.of(context);
+    final ar = appState.isArabicHint;
+    setState(() => _isSubmitting = true);
+
+    try {
+      await appState.loginAsync(
+        identifier: _identifierController.text,
+        password: _passwordController.text,
+      );
+      if (!mounted) return;
+      Navigator.pushNamedAndRemoveUntil(
+        context,
+        AppRoutes.mainShell,
+        (_) => false,
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      final msg = e.statusCode == 404
+          ? AppStrings.byBool(
+              ar,
+              'This email or account is not registered. Please sign up first.',
+              'هذا البريد الإلكتروني غير مسجل في قاعدة البيانات. يرجى إنشاء حساب أولاً.',
+            )
+          : e.statusCode == 401
+              ? AppStrings.byBool(
+                  ar,
+                  'Incorrect password. Please try again.',
+                  'كلمة المرور غير صحيحة. حاول مرة أخرى.',
+                )
+              : e.message;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(msg)));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              AppStrings.byBool(
+                ar,
+                'Could not connect to the server. Please check your internet connection.',
+                'تعذر الاتصال بالسيرفر. تأكد من اتصالك بالإنترنت.',
+              ),
+            ),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
   }
 
   @override

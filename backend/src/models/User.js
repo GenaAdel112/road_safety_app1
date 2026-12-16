@@ -11,15 +11,26 @@ const userSchema = new mongoose.Schema(
       maxlength: [30, 'Username must be at most 30 characters'],
       match: [/^[a-z0-9_.]+$/, 'Username can only contain letters, numbers, "_" and "."'],
     },
-    password: { type: String, required: [true, 'Password is required'], select: false },
+    password: {
+      type: String,
+      required: [function () { return this.authProvider === 'local'; }, 'Password is required'],
+      select: false,
+    },
     email: {
       type: String, required: [true, 'Email is required'], unique: true, trim: true, lowercase: true,
       validate: { validator: (v) => !V.emailError(v), message: (p) => V.emailError(p.value) },
     },
     phoneNumber: {
-      type: String, required: [true, 'Phone number is required'], unique: true, trim: true,
+      type: String,
+      required: [function () { return this.authProvider === 'local'; }, 'Phone number is required'],
+      unique: true,
+      sparse: true,
+      trim: true,
       set: V.normalizePhone,
-      validate: { validator: V.isEgyptianMobile, message: 'Invalid Egyptian mobile number (e.g. 01012345678)' },
+      validate: {
+        validator: (v) => !v || V.isEgyptianMobile(v),
+        message: 'Invalid Egyptian mobile number (e.g. 01012345678)',
+      },
     },
     profileImage: { type: String, validate: V.urlValidator },
     fullName: {
@@ -28,8 +39,17 @@ const userSchema = new mongoose.Schema(
       match: [/^[\p{L}\s'.-]+$/u, 'Full name can only contain letters and spaces'],
     },
     dateOfBirth: {
-      type: Date, required: [true, 'Date of birth is required'],
-      validate: { validator: (v) => !V.dobError(v), message: (p) => V.dobError(p.value) },
+      type: Date,
+      required: [function () { return this.authProvider === 'local'; }, 'Date of birth is required'],
+      validate: {
+        validator: (v) => !v || !V.dobError(v),
+        message: (p) => V.dobError(p.value),
+      },
+    },
+    authProvider: { type: String, enum: ['local', 'google', 'facebook'], default: 'local' },
+    socialIds: {
+      google: { type: String, trim: true },
+      facebook: { type: String, trim: true },
     },
     role: { type: String, enum: C.ROLES, default: 'user' },
     reputationScore: { type: Number, default: 0, min: [0, 'Reputation cannot be negative'] },
@@ -55,7 +75,7 @@ const userSchema = new mongoose.Schema(
 
 // validate password strength on the plain text, then hash it
 userSchema.pre('save', async function () {
-  if (!this.isModified('password')) return;
+  if (!this.isModified('password') || !this.password) return;
   const msg = V.passwordError(this.password);
   if (msg) {
     const err = new mongoose.Error.ValidationError(this);

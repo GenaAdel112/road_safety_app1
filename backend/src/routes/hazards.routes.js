@@ -6,17 +6,41 @@ const C = require('../config/constants');
 const { submitVerification, findNearbyHazards } = require('../services/hazard.service');
 const { notifyUsers } = require('../services/notification.service');
 
-// Helper to decorate hazards with user's favorite & vote state
+// Helper to decorate hazards with user's favorite, vote state & latest AI detection model info
 async function attachUserState(hazards, user) {
   const favSet = new Set((user.favoriteHazards || []).map(String));
   const ids = hazards.map((h) => h._id);
-  const votes = await Verification.find({ user: user._id, hazard: { $in: ids } }).lean();
+  const [votes, detections] = await Promise.all([
+    Verification.find({ user: user._id, hazard: { $in: ids } }).lean(),
+    Detection.find({ hazard: { $in: ids }, status: 'confirmed' })
+      .sort({ detectedAt: -1 })
+      .lean(),
+  ]);
   const voteMap = Object.fromEntries(votes.map((v) => [String(v.hazard), v.verificationChoice]));
+  const detectionMap = {};
+  for (const d of detections) {
+    const key = String(d.hazard);
+    if (!detectionMap[key]) detectionMap[key] = d;
+  }
   return hazards.map((h) => {
     const obj = typeof h.toJSON === 'function' ? h.toJSON() : h;
     const id = String(obj._id);
+    const det = detectionMap[id];
+    const confPct = obj.confidencePercent ?? (det ? Math.round((det.confidenceScore || 0) * 100) : null);
+    const modelName = obj.modelName || (det ? det.modelName : null);
     return {
       ...obj,
+      modelName,
+      confidencePercent: confPct,
+      lastDetection: det
+        ? {
+            modelName: det.modelName,
+            confidenceScore: det.confidenceScore,
+            detectedHazardType: det.detectedHazardType,
+            detectedAt: det.detectedAt,
+            distanceFromVehicle: det.distanceFromVehicle,
+          }
+        : null,
       isFavorite: favSet.has(id),
       isConfirmedByMe: voteMap[id] === 'confirm',
       myVerification: voteMap[id] || null,

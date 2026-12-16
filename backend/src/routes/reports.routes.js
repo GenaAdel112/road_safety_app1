@@ -6,13 +6,30 @@ const C = require('../config/constants');
 const { linkOrCreateHazard } = require('../services/hazard.service');
 const { notifyUsers } = require('../services/notification.service');
 
-// POST /api/reports   (Report Road Damage)
+// POST /api/reports   (Report Road Damage — immediately creates/links a map Hazard)
 router.post('/', authenticate, asyncHandler(async (req, res) => {
   const data = pick(req.body, [
     'description', 'latitude', 'longitude', 'reportedHazardType', 'severityLevel', 'evidenceImageUrl', 'address',
   ]);
-  const report = await HazardReport.create({ ...data, user: req.user._id });
-  res.status(201).json({ report });
+  const { hazard } = await linkOrCreateHazard({
+    hazardType: data.reportedHazardType,
+    latitude: data.latitude,
+    longitude: data.longitude,
+    severityLevel: data.severityLevel || (data.reportedHazardType === 'pothole' ? 'high' : 'medium'),
+    description: data.description,
+    status: 'active',
+  });
+  if (data.address && !hazard.address) hazard.address = data.address;
+  if (data.evidenceImageUrl && !hazard.imageUrl) hazard.imageUrl = data.evidenceImageUrl;
+  if (!hazard.verificationSource) hazard.verificationSource = 'Community report';
+  await hazard.save();
+
+  const report = await HazardReport.create({
+    ...data,
+    user: req.user._id,
+    hazard: hazard._id,
+  });
+  res.status(201).json({ report, hazard });
 }));
 
 // GET /api/reports/mine   (Track My Report)

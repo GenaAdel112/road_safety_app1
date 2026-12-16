@@ -72,10 +72,15 @@ function passwordError(p) {
   return null;
 }
 
-/* ---------- URL ---------- */
-const isHttpUrl = (v) =>
-  validator.isURL(String(v), { protocols: ['http', 'https'], require_protocol: true });
-const urlValidator = { validator: isHttpUrl, message: 'Must be a valid http(s) URL' };
+/* ---------- URL or Base64 Image Data URI ---------- */
+const isHttpUrl = (v) => {
+  const s = String(v || '');
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(s)) {
+    return true;
+  }
+  return validator.isURL(s, { protocols: ['http', 'https'], require_protocol: true });
+};
+const urlValidator = { validator: isHttpUrl, message: 'Must be a valid http(s) URL or image data URI' };
 
 /* ---------- Coordinates ---------- */
 const latitudeField = () => ({

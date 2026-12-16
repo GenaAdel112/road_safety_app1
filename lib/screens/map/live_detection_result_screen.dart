@@ -6,6 +6,7 @@ import 'package:road_safety_app/models/hazard_model.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
+import 'package:road_safety_app/widgets/app_asset_image.dart';
 import 'package:road_safety_app/widgets/confidence_or_hazard_badge.dart';
 import 'package:road_safety_app/widgets/hazard_pin_widget.dart';
 import 'package:road_safety_app/widgets/road_safety_app_bar.dart';
@@ -63,8 +64,8 @@ class LiveDetectionResultScreen extends StatelessWidget {
                         children: [
                           ClipRRect(
                             borderRadius: BorderRadius.circular(12),
-                            child: Image.asset(
-                              hazard.imageAssetPath ??
+                            child: AppAssetImage(
+                              assetPath: hazard.imageAssetPath ??
                                   AppAssets.speedBumpSample,
                               width: double.infinity,
                               fit: BoxFit.fitWidth,

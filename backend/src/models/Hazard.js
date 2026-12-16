@@ -29,6 +29,7 @@ const hazardSchema = new mongoose.Schema(
     imageUrl: { type: String, validate: V.urlValidator },
     verificationSource: { type: String, trim: true, maxlength: 120, default: 'Community report' },
     confidencePercent: { type: Number, min: 0, max: 100 },
+    modelName: { type: String, trim: true, maxlength: 80 },
   },
   { timestamps: true }
 );

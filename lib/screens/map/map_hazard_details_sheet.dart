@@ -106,8 +106,10 @@ class MapHazardDetailsSheet extends StatelessWidget {
           const SizedBox(height: 10),
           ConfidenceProgressBar(
             percent: currentHazard.confidencePercent,
-            verificationLabel:
-                '≈  ${currentHazard.localizedVerificationSource(ar)}',
+            verificationLabel: currentHazard.modelName != null &&
+                    currentHazard.modelName!.isNotEmpty
+                ? '≈  ${currentHazard.modelName} · ${currentHazard.localizedVerificationSource(ar)}'
+                : '≈  ${currentHazard.localizedVerificationSource(ar)}',
           ),
           const SizedBox(height: 16),
           Row(

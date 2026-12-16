@@ -22,6 +22,7 @@ class CommunityPostModel {
     this.isLiked = false,
     this.isApproved = false,
     this.isAiVerified = false,
+    this.createdAt,
   });
 
   final String id;
@@ -43,12 +44,25 @@ class CommunityPostModel {
   final bool isLiked;
   final bool isApproved;
   final bool isAiVerified;
+  final DateTime? createdAt;
 
   String localizedAuthorName(bool ar) =>
       ar ? (authorNameAr ?? authorName) : authorName;
 
-  String localizedTimeAgo(bool ar) =>
-      ar ? (timeAgoAr ?? AppStrings.timeAgoLabel(ar, timeAgo)) : timeAgo;
+  String localizedTimeAgo(bool ar) {
+    if (createdAt != null) {
+      final diff = DateTime.now().difference(createdAt!);
+      if (diff.inSeconds < 60) return ar ? 'الآن' : 'Just now';
+      if (diff.inMinutes < 60) {
+        return ar ? 'منذ ${diff.inMinutes} د' : '${diff.inMinutes} min ago';
+      }
+      if (diff.inHours < 24) {
+        return ar ? 'منذ ${diff.inHours} س' : '${diff.inHours} hr ago';
+      }
+      return ar ? 'منذ ${diff.inDays} ي' : '${diff.inDays} day ago';
+    }
+    return ar ? (timeAgoAr ?? AppStrings.timeAgoLabel(ar, timeAgo)) : timeAgo;
+  }
 
   String localizedLocation(bool ar) =>
       ar ? (locationAr ?? AppStrings.locationLabel(ar, location)) : location;
@@ -86,6 +100,7 @@ class CommunityPostModel {
       isLiked: isLiked ?? this.isLiked,
       isApproved: isApproved ?? this.isApproved,
       isAiVerified: isAiVerified,
+      createdAt: createdAt,
     );
   }
 }

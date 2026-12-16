@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:road_safety_app/constants/app_assets.dart';
 import 'package:road_safety_app/constants/app_dimensions.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
+import 'package:road_safety_app/services/google_maps_service.dart';
+import 'package:road_safety_app/services/route_hazard_graph.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
@@ -28,6 +31,21 @@ class _DirectionRouteScreenState extends State<DirectionRouteScreen> {
   final _startController = TextEditingController();
   final _destController = TextEditingController();
   int _selectedModeIndex = 1;
+  LatLng _originLatLng = GoogleMapsService.defaultAswanCenter;
+  bool _isCalculatingRoute = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCurrentLocation();
+  }
+
+  Future<void> _loadCurrentLocation() async {
+    final loc = await GoogleMapsService.getCurrentLocation();
+    if (mounted) {
+      setState(() => _originLatLng = loc);
+    }
+  }
 
   @override
   void dispose() {
@@ -43,23 +61,54 @@ class _DirectionRouteScreenState extends State<DirectionRouteScreen> {
     setState(() {});
   }
 
-  void _startRoute(String destination) {
-    final ar = AppStateScope.of(context).isArabicHint;
-    _destController.text = destination;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            AppStrings.byBool(
-              ar,
-              'Route preview started to $destination',
-              'بدأت معاينة المسار إلى $destination',
-            ),
-          ),
-        ),
+  Future<void> _startRoute(String destination) async {
+    if (_isCalculatingRoute) return;
+    final appState = AppStateScope.of(context);
+    final ar = appState.isArabicHint;
+    final destText = destination.trim().isEmpty
+        ? _destController.text.trim()
+        : destination.trim();
+    if (destText.isEmpty) return;
+
+    _destController.text = destText;
+    setState(() => _isCalculatingRoute = true);
+    try {
+      final startText = _startController.text.trim();
+      final originCoords = startText.isNotEmpty
+          ? (await GoogleMapsService.geocodeAddress(startText)) ??
+              _originLatLng
+          : _originLatLng;
+      final destCoords = await GoogleMapsService.geocodeAddress(destText);
+      final candidates = await GoogleMapsService.fetchDirections(
+        origin: originCoords,
+        destinationQuery: destText,
+        destinationLatLng: destCoords,
       );
-    Navigator.pushNamed(context, AppRoutes.alert);
+      final ranked = RouteHazardGraph.rankRoutesByHazardGraph(
+        candidates: candidates,
+        hazards: appState.hazards,
+      );
+      if (!mounted) return;
+      final best = ranked.isNotEmpty ? ranked.first : null;
+      final summary = best != null
+          ? AppStrings.byBool(
+              ar,
+              'Safest graph route: ${best.route.summary} (${best.safetyScorePercent}% safe · ${best.hazardsOnRoute.length} hazards)',
+              'أكثر مسار أمانًا: ${best.route.summary} (أمان ${best.safetyScorePercent}% · ${best.hazardsOnRoute.length} مخاطر)',
+            )
+          : AppStrings.byBool(
+              ar,
+              'Route preview started to $destText',
+              'بدأت معاينة المسار إلى $destText',
+            );
+
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(summary)));
+      Navigator.pushNamed(context, AppRoutes.alert, arguments: best);
+    } finally {
+      if (mounted) setState(() => _isCalculatingRoute = false);
+    }
   }
 
   @override

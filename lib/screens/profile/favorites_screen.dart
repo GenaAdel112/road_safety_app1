@@ -16,7 +16,9 @@ class FavoritesScreen extends StatelessWidget {
     final appState = AppStateScope.of(context);
     final ar = appState.isArabicHint;
     final favorites = appState.favoriteHazards;
+    final favoritePosts = appState.favoritePosts;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final totalCount = favoritePosts.length + favorites.length;
 
     return Scaffold(
       body: SafeArea(
@@ -28,7 +30,7 @@ class FavoritesScreen extends StatelessWidget {
               titleColor: AppColors.titleGold,
             ),
             Expanded(
-              child: favorites.isEmpty
+              child: totalCount == 0
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.all(24),
@@ -59,10 +61,73 @@ class FavoritesScreen extends StatelessWidget {
                     )
                   : ListView.separated(
                       padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
-                      itemCount: favorites.length,
+                      itemCount: totalCount,
                       separatorBuilder: (_, _) => const SizedBox(height: 18),
                       itemBuilder: (context, index) {
-                        final item = favorites[index];
+                        if (index < favoritePosts.length) {
+                          final post = favoritePosts[index];
+                          return Container(
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? AppColors.cardDark
+                                  : AppColors.white,
+                              borderRadius: BorderRadius.circular(
+                                AppDimensions.radiusCard,
+                              ),
+                              border: Border.all(
+                                color: isDark
+                                    ? AppColors.borderDark
+                                    : AppColors.borderMedium,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      post.localizedAuthorName(ar),
+                                      style: AppTextStyles.cardTitle.copyWith(
+                                        color: isDark
+                                            ? AppColors.white
+                                            : AppColors.darkInk,
+                                      ),
+                                    ),
+                                    IconButton(
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(),
+                                      icon: const Icon(
+                                        Icons.favorite_rounded,
+                                        color: AppColors.external,
+                                        size: 20,
+                                      ),
+                                      onPressed: () =>
+                                          appState.toggleLikePost(post.id),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  post.localizedDescription(ar),
+                                  style: AppTextStyles.bodySmall.copyWith(
+                                    color: isDark
+                                        ? AppColors.white
+                                        : AppColors.darkInk,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  '${post.localizedTag(ar)} · ${post.localizedLocation(ar)}',
+                                  style: AppTextStyles.caption,
+                                ),
+                              ],
+                            ),
+                          );
+                        }
+                        final item = favorites[index - favoritePosts.length];
                         return Container(
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(

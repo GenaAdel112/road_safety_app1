@@ -26,6 +26,41 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>FacebookAppID</key>
+	<string>1174084971779672</string>
+	<key>FacebookClientToken</key>
+	<string>e5070c081f15616d12b05b6a5dc77f17</string>
+	<key>FacebookDisplayName</key>
+	<string>Road Safety</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>fb1174084971779672</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>RoadSafety uses the camera to capture road hazards and profile photos.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>RoadSafety accesses your photo library to attach hazard and profile images.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>RoadSafety uses your location to show nearby hazards and safe routes.</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>fbapi</string>
+		<string>fb-messenger-share-api</string>
+		<string>fbauth2</string>
+		<string>fbshareextension</string>
+		<string>whatsapp</string>
+		<string>mailto</string>
+	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -20,6 +20,13 @@ async function ingestDetection(session, data) {
     description: `Detected by ${detection.modelName}`,
     status: detection.confidenceScore >= R.autoActivateConfidence ? 'active' : 'pending',
   });
+  hazard.modelName = detection.modelName || 'YOLO11n-Deployment';
+  hazard.confidencePercent = Math.round(detection.confidenceScore * 100);
+  hazard.verificationSource = `AI Model (${hazard.modelName})`;
+  if (detection.imageUrl && !hazard.imageUrl) {
+    hazard.imageUrl = detection.imageUrl;
+  }
+  await hazard.save();
   detection.hazard = hazard._id;
   detection.status = 'confirmed';
   await detection.save();

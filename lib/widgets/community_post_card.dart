@@ -6,6 +6,7 @@ import 'package:road_safety_app/models/community_post_model.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
+import 'package:road_safety_app/widgets/app_asset_image.dart';
 
 /// Community feed post card matching the Figma Home Page (Community) design.
 class CommunityPostCard extends StatelessWidget {
@@ -16,6 +17,8 @@ class CommunityPostCard extends StatelessWidget {
     required this.onApproveTap,
     required this.onShareTap,
     this.onImageTap,
+    this.onEditTap,
+    this.onDeleteTap,
   });
 
   final CommunityPostModel post;
@@ -23,6 +26,8 @@ class CommunityPostCard extends StatelessWidget {
   final VoidCallback onApproveTap;
   final VoidCallback onShareTap;
   final VoidCallback? onImageTap;
+  final VoidCallback? onEditTap;
+  final VoidCallback? onDeleteTap;
 
   @override
   Widget build(BuildContext context) {
@@ -107,6 +112,31 @@ class CommunityPostCard extends StatelessWidget {
                   ),
                 ),
               ),
+              if (onEditTap != null || onDeleteTap != null)
+                PopupMenuButton<String>(
+                  padding: EdgeInsets.zero,
+                  icon: const Icon(
+                    Icons.more_vert,
+                    size: 18,
+                    color: AppColors.mutedSlate,
+                  ),
+                  onSelected: (value) {
+                    if (value == 'edit') onEditTap?.call();
+                    if (value == 'delete') onDeleteTap?.call();
+                  },
+                  itemBuilder: (_) => [
+                    if (onEditTap != null)
+                      PopupMenuItem(
+                        value: 'edit',
+                        child: Text(ar ? 'تعديل' : 'Edit'),
+                      ),
+                    if (onDeleteTap != null)
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: Text(ar ? 'حذف' : 'Delete'),
+                      ),
+                  ],
+                ),
             ],
           ),
           const SizedBox(height: 10),
@@ -116,14 +146,15 @@ class CommunityPostCard extends StatelessWidget {
               color: isDark ? AppColors.white : AppColors.darkInk,
             ),
           ),
-          if (post.imageAssetPath != null) ...[
+          if (post.imageAssetPath != null &&
+              post.imageAssetPath!.trim().isNotEmpty) ...[
             const SizedBox(height: 10),
             GestureDetector(
               onTap: onImageTap,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: Image.asset(
-                  post.imageAssetPath!,
+                child: AppAssetImage(
+                  assetPath: post.imageAssetPath!,
                   width: double.infinity,
                   fit: BoxFit.fitWidth,
                 ),

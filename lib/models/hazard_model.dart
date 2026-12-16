@@ -24,6 +24,9 @@ class HazardModel {
     this.isFavorite = false,
     this.description = '',
     this.imageAssetPath,
+    this.latitude = 24.0889,
+    this.longitude = 32.8998,
+    this.modelName,
   });
 
   final String id;
@@ -47,6 +50,9 @@ class HazardModel {
   final bool isFavorite;
   final String description;
   final String? imageAssetPath;
+  final double latitude;
+  final double longitude;
+  final String? modelName;
 
   String localizedType(bool ar) =>
       ar ? (typeAr ?? AppStrings.hazardType(ar, type)) : type;
@@ -102,6 +108,9 @@ class HazardModel {
       isFavorite: isFavorite ?? this.isFavorite,
       description: description,
       imageAssetPath: imageAssetPath,
+      latitude: latitude,
+      longitude: longitude,
+      modelName: modelName,
     );
   }
 }
