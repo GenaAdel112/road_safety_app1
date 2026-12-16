@@ -127,12 +127,31 @@ router.put('/:id/reaction', authenticate, asyncHandler(async (req, res) => {
   const reactionType = oneOf(req.body.reactionType, C.REACTION_TYPES, 'reactionType');
   const post = await Post.findOne({ _id: requireId(req.params.id), ...visibleTo(req.user) });
   if (!post) throw httpError(404, 'Post not found');
+  if (reactionType === 'helpful' && String(post.user) === String(req.user._id)) {
+    throw httpError(400, 'You cannot give score to your own post');
+  }
   const existing = await Reaction.findOne({ user: req.user._id, post: post._id, reactionType });
-  const reaction = await Reaction.findOneAndUpdate(
-    { user: req.user._id, post: post._id, reactionType },
-    { reactionDate: new Date() },
-    { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true }
-  );
+  let reaction;
+  try {
+    reaction = await Reaction.findOneAndUpdate(
+      { user: req.user._id, post: post._id, reactionType },
+      { reactionDate: new Date() },
+      { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true }
+    );
+  } catch (err) {
+    // Self-heal legacy unique index (user_1_post_1) in MongoDB Atlas if present
+    if (err && err.code === 11000) {
+      await Reaction.collection.dropIndex('user_1_post_1').catch(() => {});
+      await Reaction.syncIndexes().catch(() => {});
+      reaction = await Reaction.findOneAndUpdate(
+        { user: req.user._id, post: post._id, reactionType },
+        { reactionDate: new Date() },
+        { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true }
+      );
+    } else {
+      throw err;
+    }
+  }
   if (!existing && reactionType === 'helpful') {
     await User.updateOne({ _id: post.user }, { $inc: { reputationScore: 1 } });
   }

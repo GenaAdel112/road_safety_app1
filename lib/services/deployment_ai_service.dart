@@ -42,7 +42,7 @@ class DeploymentAiService {
     _isMapActive = true;
     if (api == null || !api.client.hasToken) return;
     _activeSessionId ??= await api.startDetectionSession(
-      'Mobile-YOLO11n-Deployment',
+      'Mobile-YOLO11n-${DateTime.now().millisecondsSinceEpoch}',
     );
   }
 
@@ -55,9 +55,10 @@ class DeploymentAiService {
     }
   }
 
-  /// Sends a captured road frame to the Deployment YOLO11n API (`POST /predict`)
-  /// inside a background Isolate (separate thread) and logs confirmed hazards
-  /// to MongoDB if the Map screen is still open.
+  /// Sends a captured road frame to the Deployment YOLO11n model (and optional
+  /// Python `/predict` API) inside a background Isolate and logs confirmed
+  /// hazards to MongoDB. Set [allowOutsideMap] = true when invoked explicitly
+  /// from the Dashboard Vision Scanner.
   static Future<List<AiModelDetection>> detectFrame({
     required String imageBase64,
     required double latitude,
@@ -65,8 +66,9 @@ class DeploymentAiService {
     String? imagePath,
     ApiRoadSafetyRepository? api,
     double confThreshold = 0.25,
+    bool allowOutsideMap = false,
   }) async {
-    if (!_isMapActive) return const [];
+    if (!_isMapActive && !allowOutsideMap) return const [];
 
     try {
       List<AiModelDetection> detections = const [];
@@ -124,26 +126,35 @@ class DeploymentAiService {
         }
       }
 
-      // Persist confirmed detections to MongoDB only while Map is active
-      if (_isMapActive &&
-          _activeSessionId != null &&
+      // Persist confirmed detections to MongoDB
+      if ((_isMapActive || allowOutsideMap) &&
           api != null &&
           api.client.hasToken) {
-        for (final det in detections) {
-          unawaited(
-            api
-                .logDetection(
-                  sessionId: _activeSessionId!,
-                  latitude: latitude,
-                  longitude: longitude,
-                  detectedHazardType: det.hazardType,
-                  confidenceScore: det.confidence,
-                  estimatedSeverity: det.estimatedSeverity,
-                  modelName: det.modelName,
-                  distanceFromVehicle: 35,
-                )
-                .catchError((_) => <String, dynamic>{}),
-          );
+        final sid = _activeSessionId ??
+            await api.startDetectionSession(
+              'Mobile-Vision-${DateTime.now().millisecondsSinceEpoch}',
+            );
+        if (sid != null) {
+          for (final det in detections) {
+            unawaited(
+              api
+                  .logDetection(
+                    sessionId: sid,
+                    latitude: latitude,
+                    longitude: longitude,
+                    detectedHazardType: det.hazardType,
+                    confidenceScore: det.confidence,
+                    estimatedSeverity: det.estimatedSeverity,
+                    modelName: det.modelName,
+                    distanceFromVehicle: 35,
+                    imageUrl: imageBase64,
+                  )
+                  .catchError((_) => <String, dynamic>{}),
+            );
+          }
+          if (!_isMapActive) {
+            unawaited(api.endDetectionSession(sid));
+          }
         }
       }
       return detections;

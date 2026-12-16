@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:road_safety_app/data/api_client.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/state/app_state.dart';
@@ -19,7 +20,6 @@ class EditProfileScreen extends StatefulWidget {
 class _EditProfileScreenState extends State<EditProfileScreen> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _nameController;
-  late final TextEditingController _passwordController;
   late final TextEditingController _emailController;
   late final TextEditingController _phoneController;
   late final TextEditingController _cityController;
@@ -39,7 +39,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             ? (ar ? 'اسم السائق' : 'John Doe')
             : user.fullName,
       );
-      _passwordController = TextEditingController(text: user.password);
       _emailController = TextEditingController(text: user.email);
       _phoneController = TextEditingController(text: user.phoneNumber);
       _cityController = TextEditingController(
@@ -51,11 +50,24 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   @override
   void dispose() {
     _nameController.dispose();
-    _passwordController.dispose();
     _emailController.dispose();
     _phoneController.dispose();
     _cityController.dispose();
     super.dispose();
+  }
+
+  Future<void> _openChangePasswordSheet(bool ar) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).brightness == Brightness.dark
+          ? AppColors.cardDark
+          : AppColors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (_) => _ChangePasswordSheet(ar: ar),
+    );
   }
 
   Future<void> _save() async {
@@ -63,7 +75,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     final ok = await AppStateScope.of(context).updateProfileAsync(
       fullName: _nameController.text,
-      password: _passwordController.text,
+      password: '',
       email: _emailController.text,
       phoneNumber: _phoneController.text,
       city: _cityController.text,
@@ -138,16 +150,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       ),
                       const SizedBox(height: 12),
                       OutlinedAppField(
-                        label: AppStrings.password(ar),
-                        hintText: '************',
-                        controller: _passwordController,
-                        isPassword: true,
-                        validator: (v) => (v == null || v.trim().isEmpty)
-                            ? null
-                            : AppValidators.validatePassword(v, isArabic: ar),
-                      ),
-                      const SizedBox(height: 12),
-                      OutlinedAppField(
                         label: AppStrings.email(ar),
                         hintText: 'johndoe@gmail.com',
                         controller: _emailController,
@@ -168,7 +170,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                         hintText: AppStrings.byBool(ar, 'Aswan', 'أسوان'),
                         controller: _cityController,
                       ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 14),
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: TextButton.icon(
+                          onPressed: () => _openChangePasswordSheet(ar),
+                          icon: const Icon(Icons.lock_reset_rounded, size: 18),
+                          label: Text(AppStrings.resetPassword(ar)),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
                       AppButton(
                         label: AppStrings.byBool(
                           ar,
@@ -184,6 +195,146 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ChangePasswordSheet extends StatefulWidget {
+  const _ChangePasswordSheet({required this.ar});
+
+  final bool ar;
+
+  @override
+  State<_ChangePasswordSheet> createState() => _ChangePasswordSheetState();
+}
+
+class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
+  final _formKey = GlobalKey<FormState>();
+  final _oldCtrl = TextEditingController();
+  final _newCtrl = TextEditingController();
+  final _confirmCtrl = TextEditingController();
+  bool _submitting = false;
+
+  @override
+  void dispose() {
+    _oldCtrl.dispose();
+    _newCtrl.dispose();
+    _confirmCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting || !(_formKey.currentState?.validate() ?? false)) return;
+    setState(() => _submitting = true);
+    final ar = widget.ar;
+    try {
+      await AppStateScope.of(context).changePasswordAsync(
+        oldPassword: _oldCtrl.text,
+        newPassword: _newCtrl.text,
+      );
+      if (!mounted) return;
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.verifiedGreen,
+            content: Text(
+              ar
+                  ? 'تم تغيير كلمة المرور بنجاح!'
+                  : 'Password updated successfully!',
+            ),
+          ),
+        );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.accentRed,
+            content: Text(e.message),
+          ),
+        );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.accentRed,
+            content: Text(
+              ar ? 'فشل تحديث كلمة المرور.' : 'Failed to update password.',
+            ),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ar = widget.ar;
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(24, 18, 24, 24 + bottomInset),
+      child: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                AppStrings.resetPassword(ar),
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 14),
+              OutlinedAppField(
+                label: AppStrings.oldPassword(ar),
+                hintText: '*************',
+                controller: _oldCtrl,
+                isPassword: true,
+                validator: (v) => AppValidators.validateRequired(
+                  v,
+                  emptyMessage: ar
+                      ? 'أدخل كلمة المرور القديمة'
+                      : 'Enter your old password',
+                ),
+              ),
+              const SizedBox(height: 12),
+              OutlinedAppField(
+                label: AppStrings.newPassword(ar),
+                hintText: '*************',
+                controller: _newCtrl,
+                isPassword: true,
+                validator: (v) =>
+                    AppValidators.validatePassword(v, isArabic: ar),
+              ),
+              const SizedBox(height: 12),
+              OutlinedAppField(
+                label: AppStrings.confirmNewPassword(ar),
+                hintText: '*************',
+                controller: _confirmCtrl,
+                isPassword: true,
+                validator: (v) => v != _newCtrl.text
+                    ? (ar
+                        ? 'كلمتا المرور غير متطابقتين'
+                        : 'Passwords do not match')
+                    : null,
+              ),
+              const SizedBox(height: 18),
+              AppButton(
+                label: _submitting
+                    ? (ar ? 'جاري التحديث...' : 'Updating...')
+                    : AppStrings.resetPassword(ar),
+                onPressed: _submitting ? null : _submit,
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -1,6 +1,7 @@
 const { Detection } = require('../models');
 const { AI_RULES: R } = require('../config/constants');
 const { linkOrCreateHazard } = require('./hazard.service');
+const { notifyUsers } = require('./notification.service');
 
 // AI model output -> Detection record -> (merged into / creates) a Hazard
 async function ingestDetection(session, data) {
@@ -30,6 +31,14 @@ async function ingestDetection(session, data) {
   detection.hazard = hazard._id;
   detection.status = 'confirmed';
   await detection.save();
+  if (session.user) {
+    const label = detection.detectedHazardType === 'speed_bump' ? 'Speed Bump' : 'Pothole';
+    await notifyUsers([session.user], {
+      type: 'proximity_alert',
+      title: `${label} detected`,
+      message: `AI detected a ${label} (${hazard.confidencePercent}% confidence) and added it to the map.`,
+    });
+  }
   return { detection, hazard, hazardCreated: created };
 }
 

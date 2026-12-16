@@ -160,6 +160,33 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
     await client.delete('/api/auth/me');
   }
 
+  Future<void> changePassword({
+    required String oldPassword,
+    required String newPassword,
+  }) async {
+    await client.post('/api/auth/change-password', body: {
+      'oldPassword': oldPassword,
+      'newPassword': newPassword,
+    });
+  }
+
+  Future<String> verifyForgotPhone(String phoneNumber) async {
+    final res = await client.post('/api/auth/forgot-password/verify-phone', body: {
+      'phoneNumber': phoneNumber.trim(),
+    });
+    return (res['fullName'] ?? '').toString();
+  }
+
+  Future<void> resetForgotPassword({
+    required String phoneNumber,
+    required String newPassword,
+  }) async {
+    await client.post('/api/auth/forgot-password/reset', body: {
+      'phoneNumber': phoneNumber.trim(),
+      'newPassword': newPassword,
+    });
+  }
+
   Future<void> registerFcmToken(String token) async {
     await client.post('/api/auth/me/fcm-token', body: {'token': token});
   }
@@ -585,6 +612,7 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
       id: (j['_id'] ?? '').toString(),
       authorId: authorId,
       authorAvatarUrl: authorAvatarUrl,
+      status: (j['status'] ?? 'approved').toString(),
       authorInitials: _initials(authorName),
       authorName: authorName,
       timeAgo: _relativeTime(j['createdAt']?.toString()),

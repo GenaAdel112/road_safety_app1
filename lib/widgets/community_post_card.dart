@@ -31,13 +31,24 @@ class CommunityPostCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final appState = AppStateScope.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final ar = AppStateScope.of(context).isArabicHint;
+    final ar = appState.isArabicHint;
     final authorName = post.localizedAuthorName(ar);
     final timeAgo = post.localizedTimeAgo(ar);
     final location = post.localizedLocation(ar);
     final tag = post.localizedTag(ar);
     final description = post.localizedDescription(ar);
+    final statusColor = switch (post.status.toLowerCase()) {
+      'approved' => AppColors.verifiedGreen,
+      'rejected' => AppColors.accentRed,
+      _ => AppColors.goldMuted,
+    };
+    final statusText = switch (post.status.toLowerCase()) {
+      'approved' => (ar ? 'مقبول' : 'Approved'),
+      'rejected' => (ar ? 'مرفوض' : 'Rejected'),
+      _ => (ar ? 'قيد المراجعة' : 'Pending'),
+    };
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -84,21 +95,62 @@ class CommunityPostCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      authorName,
-                      style: AppTextStyles.bodyMedium.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: isDark ? AppColors.white : AppColors.darkInk,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            authorName,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyles.bodyMedium.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: isDark ? AppColors.white : AppColors.darkInk,
+                            ),
+                          ),
+                        ),
+                        if (appState.showVerifiedBadge && post.isAiVerified) ...[
+                          const SizedBox(width: 4),
+                          const Icon(
+                            Icons.verified_rounded,
+                            size: 14,
+                            color: AppColors.verifiedGreen,
+                          ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      '$timeAgo · $location',
-                      style: AppTextStyles.caption.copyWith(
-                        color: isDark
-                            ? AppColors.mutedLightText
-                            : AppColors.mutedSlate,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '$timeAgo · $location',
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyles.caption.copyWith(
+                              color: isDark
+                                  ? AppColors.mutedLightText
+                                  : AppColors.mutedSlate,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: statusColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            statusText,
+                            style: AppTextStyles.caption.copyWith(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: statusColor,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

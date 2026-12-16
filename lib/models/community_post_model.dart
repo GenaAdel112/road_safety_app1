@@ -15,6 +15,7 @@ class CommunityPostModel {
     required this.sharesCount,
     this.authorId,
     this.authorAvatarUrl,
+    this.status = 'approved',
     this.authorNameAr,
     this.timeAgoAr,
     this.locationAr,
@@ -36,6 +37,7 @@ class CommunityPostModel {
   final String description;
   final String? authorId;
   final String? authorAvatarUrl;
+  final String status;
   final String? authorNameAr;
   final String? timeAgoAr;
   final String? locationAr;
@@ -80,6 +82,7 @@ class CommunityPostModel {
   CommunityPostModel copyWith({
     String? authorId,
     String? authorAvatarUrl,
+    String? status,
     String? location,
     String? tag,
     String? description,
@@ -95,6 +98,7 @@ class CommunityPostModel {
       id: id,
       authorId: authorId ?? this.authorId,
       authorAvatarUrl: authorAvatarUrl ?? this.authorAvatarUrl,
+      status: status ?? this.status,
       authorInitials: authorInitials,
       authorName: authorName,
       timeAgo: timeAgo,

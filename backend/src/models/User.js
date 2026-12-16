@@ -66,7 +66,7 @@ const userSchema = new mongoose.Schema(
       lowDataMode: { type: Boolean, default: false },
       anonymizeHazardReports: { type: Boolean, default: true },
       showVerifiedBadge: { type: Boolean, default: true },
-      locationHistory: { type: Boolean, default: false },
+      locationHistory: { type: Boolean, default: true },
     },
     deviceTokens: [{ type: String, trim: true }], // For future FCM push notifications (Android/iOS)
   },

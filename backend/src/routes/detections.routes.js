@@ -4,10 +4,13 @@ const { authenticate } = require('../middleware/auth');
 const { asyncHandler, httpError, pick, parsePage, requireId, requireString } = require('../utils/http');
 const { ingestDetection } = require('../services/detection.service');
 
-// GET /api/detection/recent   (Dashboard recent AI detections)
+// GET /api/detection/recent   (Dashboard recent AI detections for current user)
 router.get('/recent', authenticate, asyncHandler(async (req, res) => {
   const { limit, skip } = parsePage(req.query);
-  const detections = await Detection.find()
+  const mySessions = await DetectionSession.distinct('_id', { user: req.user._id });
+  const detections = await Detection.find({
+    ...(mySessions.length ? { session: { $in: mySessions } } : { _id: null }),
+  })
     .sort({ detectedAt: -1 })
     .skip(skip)
     .limit(limit)

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:road_safety_app/constants/app_dimensions.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
+import 'package:road_safety_app/screens/dashboard/vision_scanner_sheet.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
@@ -158,8 +159,7 @@ class DashboardScreen extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           InkWell(
-            onTap: () =>
-                Navigator.pushNamed(context, AppRoutes.liveDetection),
+            onTap: () => VisionScannerSheet.show(context),
             borderRadius: BorderRadius.circular(AppDimensions.radiusCard),
             child: Container(
               width: double.infinity,

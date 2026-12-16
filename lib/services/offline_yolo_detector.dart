@@ -16,13 +16,17 @@ class OfflineYoloDetector {
 
   static const String modelAssetPath = 'assets/models/last.onnx';
   static const String modelName = 'YOLO11n-OnDevice (last.onnx)';
-  static const int inputSize = 640;
+  static const int inputSize = 480;
 
   static OrtSession? _session;
   static bool _initializing = false;
 
   static Future<void> ensureInitialized() async {
-    if (_session != null || _initializing) return;
+    if (_session != null) return;
+    while (_initializing) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      if (_session != null) return;
+    }
     _initializing = true;
     try {
       OrtEnv.instance.init();
@@ -39,7 +43,7 @@ class OfflineYoloDetector {
 
   static Future<List<AiModelDetection>> detectFromFile(
     String imagePath, {
-    double confThreshold = 0.30,
+    double confThreshold = 0.25,
   }) async {
     await ensureInitialized();
     final session = _session;
@@ -76,8 +80,9 @@ class OfflineYoloDetector {
   }
 
   static Float32List? _preprocessImage(Uint8List bytes) {
-    final decoded = img.decodeImage(bytes);
-    if (decoded == null) return null;
+    final decodedRaw = img.decodeImage(bytes);
+    if (decodedRaw == null) return null;
+    final decoded = img.bakeOrientation(decodedRaw);
     final resized = img.copyResize(
       decoded,
       width: inputSize,

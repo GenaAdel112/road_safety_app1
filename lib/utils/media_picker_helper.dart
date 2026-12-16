@@ -10,13 +10,13 @@ class MediaPickerHelper {
 
   static final ImagePicker _picker = ImagePicker();
 
-  static Future<String?> pickFromCamera() async {
+  static Future<String?> pickFromCamera({bool lowDataMode = false}) async {
     try {
       final picked = await _picker.pickImage(
         source: ImageSource.camera,
-        maxWidth: 1024,
-        maxHeight: 1024,
-        imageQuality: 78,
+        maxWidth: lowDataMode ? 512 : 1024,
+        maxHeight: lowDataMode ? 512 : 1024,
+        imageQuality: lowDataMode ? 45 : 78,
       );
       return picked?.path;
     } catch (e) {
@@ -25,13 +25,13 @@ class MediaPickerHelper {
     }
   }
 
-  static Future<String?> pickFromGallery() async {
+  static Future<String?> pickFromGallery({bool lowDataMode = false}) async {
     try {
       final picked = await _picker.pickImage(
         source: ImageSource.gallery,
-        maxWidth: 1024,
-        maxHeight: 1024,
-        imageQuality: 78,
+        maxWidth: lowDataMode ? 512 : 1024,
+        maxHeight: lowDataMode ? 512 : 1024,
+        imageQuality: lowDataMode ? 45 : 78,
       );
       return picked?.path;
     } catch (e) {

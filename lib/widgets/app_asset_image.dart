@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:road_safety_app/constants/app_assets.dart';
@@ -16,6 +17,22 @@ class AppAssetImage extends StatelessWidget {
     this.fit = BoxFit.cover,
     this.borderRadius = 0,
   });
+
+  static final Map<String, Uint8List> _decodedCache = <String, Uint8List>{};
+
+  static Uint8List _decodeCached(String dataUri, String b64) {
+    final key = dataUri.length > 64
+        ? '${dataUri.length}:${dataUri.substring(0, 64)}'
+        : dataUri;
+    final existing = _decodedCache[key];
+    if (existing != null) return existing;
+    if (_decodedCache.length > 40) {
+      _decodedCache.remove(_decodedCache.keys.first);
+    }
+    final bytes = base64Decode(b64);
+    _decodedCache[key] = bytes;
+    return bytes;
+  }
 
   final String assetPath;
   final double? width;
@@ -50,12 +67,13 @@ class AppAssetImage extends StatelessWidget {
       final commaIdx = path.indexOf(',');
       if (commaIdx != -1) {
         try {
-          final bytes = base64Decode(path.substring(commaIdx + 1));
+          final bytes = _decodeCached(path, path.substring(commaIdx + 1));
           return Image.memory(
             bytes,
             width: width,
             height: height,
             fit: fit,
+            gaplessPlayback: true,
             errorBuilder: (_, _, _) => _errorFallback(),
           );
         } catch (_) {

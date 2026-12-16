@@ -362,6 +362,84 @@ class _MainMapScreenState extends State<MainMapScreen> {
     }
   }
 
+  Future<void> _scanPickedPhoto({required bool fromCamera}) async {
+    if (_isAnalyzingFrame || !mounted) return;
+    final appState = AppStateScope.of(context);
+    final ar = appState.isArabicHint;
+    final path = fromCamera
+        ? await MediaPickerHelper.pickFromCamera(
+            lowDataMode: appState.lowDataMode)
+        : await MediaPickerHelper.pickFromGallery(
+            lowDataMode: appState.lowDataMode);
+    if (path == null || !mounted) return;
+
+    setState(() => _isAnalyzingFrame = true);
+    try {
+      final dataUri = await MediaPickerHelper.toUploadableUrl(path);
+      if (dataUri == null || !mounted) return;
+      final detections = await DeploymentAiService.detectFrame(
+        imageBase64: dataUri,
+        imagePath: path,
+        latitude: _currentCenter.latitude,
+        longitude: _currentCenter.longitude,
+        api: _api,
+        allowOutsideMap: true,
+      );
+      if (!mounted) return;
+      if (detections.isEmpty) {
+        setState(() => _lastDetectionLabel = ar ? 'الطريق سليم' : 'Clear');
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                ar
+                    ? 'لم يكتشف الموديل حفر أو مطبات في هذه الصورة.'
+                    : 'No hazards detected by YOLO11n model in this photo.',
+              ),
+            ),
+          );
+        await _safeDeleteFile(path);
+        return;
+      }
+
+      final top = detections.first;
+      final isPothole = top.hazardType == 'pothole';
+      final label = isPothole ? 'Pothole' : 'Speed Bump';
+      final coordsLabel =
+          '${_currentCenter.latitude.toStringAsFixed(4)}, ${_currentCenter.longitude.toStringAsFixed(4)}';
+      final locationLabel = 'Live GPS ($coordsLabel)';
+
+      setState(
+        () => _lastDetectionLabel =
+            '${top.className} (${top.confidencePercent}%)',
+      );
+      HazardAlertSound.playFiveSecondAlert(force: true);
+      await Future.wait([
+        appState.submitHazardReportAsync(
+          hazardType: label,
+          location: locationLabel,
+          description:
+              'AI Live Detection (${top.confidencePercent}%): $label detected.',
+          imageAssetPath: dataUri,
+          latitude: _currentCenter.latitude,
+          longitude: _currentCenter.longitude,
+        ),
+        appState.addCommunityPostAsync(
+          topic: isPothole ? 'Pothole Alert' : 'Speed Bump',
+          locationOverride: locationLabel,
+          isAiVerified: true,
+          description:
+              'Live AI Detection (${top.confidencePercent}%): $label detected at $coordsLabel.',
+          imageAssetPath: dataUri,
+        ),
+      ]);
+      await _safeDeleteFile(path);
+    } finally {
+      if (mounted) setState(() => _isAnalyzingFrame = false);
+    }
+  }
+
   List<HazardModel> _filteredHazards(List<HazardModel> hazards) {
     return hazards.where((h) {
       return switch (_selectedFilterKey) {
@@ -670,6 +748,54 @@ class _MainMapScreenState extends State<MainMapScreen> {
                         onPressed: _stopCameraSplit,
                         icon: const Icon(Icons.close, color: Colors.white),
                       ),
+                    ),
+                  ],
+                ),
+              ),
+              Positioned(
+                right: 12,
+                bottom: 10,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: AppColors.darkInk,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      onPressed: _isAnalyzingFrame
+                          ? null
+                          : () => _captureAndDetectInBackground(),
+                      icon: const Icon(Icons.camera_alt_outlined, size: 15),
+                      label: Text(ar ? 'فحص الآن' : 'Scan Now'),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.black87,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        textStyle: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      onPressed: _isAnalyzingFrame
+                          ? null
+                          : () => _scanPickedPhoto(fromCamera: false),
+                      icon: const Icon(Icons.photo_library_outlined, size: 15),
+                      label: Text(ar ? 'صورة' : 'Photo'),
                     ),
                   ],
                 ),

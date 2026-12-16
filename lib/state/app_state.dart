@@ -52,7 +52,7 @@ class AppState extends ChangeNotifier {
   bool lowDataMode = false;
   bool anonymizeHazardReports = true;
   bool showVerifiedBadge = true;
-  bool locationHistory = false;
+  bool locationHistory = true;
 
   // Last submitted record info for Post Submitted screen
   String lastSubmittedRecordId = '#RS-4821';
@@ -355,6 +355,42 @@ class AppState extends ChangeNotifier {
     return true;
   }
 
+  Future<void> changePasswordAsync({
+    required String oldPassword,
+    required String newPassword,
+  }) async {
+    final api = _api;
+    if (api == null || !api.client.hasToken) {
+      _user = _user.copyWith(password: newPassword);
+      notifyListeners();
+      return;
+    }
+    await api.changePassword(
+      oldPassword: oldPassword,
+      newPassword: newPassword,
+    );
+    _user = _user.copyWith(password: newPassword);
+    notifyListeners();
+  }
+
+  Future<String> verifyForgotPhoneAsync(String phoneNumber) async {
+    final api = _api;
+    if (api == null) return _user.fullName;
+    return api.verifyForgotPhone(phoneNumber);
+  }
+
+  Future<void> resetForgotPasswordAsync({
+    required String phoneNumber,
+    required String newPassword,
+  }) async {
+    final api = _api;
+    if (api == null) return;
+    await api.resetForgotPassword(
+      phoneNumber: phoneNumber,
+      newPassword: newPassword,
+    );
+  }
+
   void toggleLikePost(String postId) {
     unawaited(toggleLikePostAsync(postId));
   }
@@ -396,25 +432,26 @@ class AppState extends ChangeNotifier {
   }
 
   Future<bool> toggleApprovePostAsync(String postId) async {
+    final target = _posts.where((p) => p.id == postId).firstOrNull;
+    if (target == null) return false;
+    // User A cannot react a score to User A's own post
+    if (isAuthenticated &&
+        target.authorId != null &&
+        target.authorId == _user.id) {
+      return false;
+    }
+
     final prevPosts = _posts;
-    final prevUser = _user;
     bool nextApproved = false;
-    bool isOwnPost = false;
     _posts = _posts.map((post) {
       if (post.id != postId) return post;
       nextApproved = !post.isApproved;
-      isOwnPost = post.authorId != null && post.authorId == _user.id;
       return post.copyWith(
         isApproved: nextApproved,
         approvesCount:
             (post.approvesCount + (nextApproved ? 1 : -1)).clamp(0, 999999),
       );
     }).toList();
-    if (isOwnPost) {
-      _user = _user.copyWith(
-        score: (_user.score + (nextApproved ? 1 : -1)).clamp(0, 999999),
-      );
-    }
     notifyListeners();
     final api = _api;
     if (api == null || !api.client.hasToken || !_isMongoId(postId)) {
@@ -435,7 +472,6 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       debugPrint('toggleApprovePostAsync error: $e');
       _posts = prevPosts;
-      _user = prevUser;
       notifyListeners();
       return false;
     }
@@ -748,6 +784,7 @@ class AppState extends ChangeNotifier {
     required String statusNote,
     List<String> hazardIds = const [],
   }) async {
+    if (!locationHistory) return;
     final api = _api;
     if (api == null || !api.client.hasToken) return;
     try {

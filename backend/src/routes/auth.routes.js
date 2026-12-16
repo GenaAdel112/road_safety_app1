@@ -158,6 +158,41 @@ router.delete('/me/fcm-token', authenticate, asyncHandler(async (req, res) => {
   res.json({ removed: true });
 }));
 
+// POST /api/auth/change-password  { oldPassword, newPassword }  (authenticated)
+router.post('/change-password', authenticate, asyncHandler(async (req, res) => {
+  const oldPassword = requireString(req.body.oldPassword, 'oldPassword');
+  const newPassword = requireString(req.body.newPassword, 'newPassword');
+  const user = await User.findById(req.user._id).select('+password');
+  if (!user) throw httpError(404, 'User not found');
+  if (user.password && !(await user.comparePassword(oldPassword))) {
+    throw httpError(401, 'Old password is incorrect.');
+  }
+  user.password = newPassword;
+  await user.save();
+  res.json({ updated: true });
+}));
+
+// POST /api/auth/forgot-password/verify-phone  { phoneNumber }  (public)
+router.post('/forgot-password/verify-phone', asyncHandler(async (req, res) => {
+  const rawPhone = requireString(req.body.phoneNumber, 'phoneNumber').trim();
+  const normalized = V.normalizePhone(rawPhone);
+  const user = await User.findOne({ phoneNumber: normalized }).select('fullName phoneNumber').lean();
+  if (!user) throw httpError(404, 'No account found matching this phone number.');
+  res.json({ verified: true, fullName: user.fullName });
+}));
+
+// POST /api/auth/forgot-password/reset  { phoneNumber, newPassword }  (public)
+router.post('/forgot-password/reset', asyncHandler(async (req, res) => {
+  const rawPhone = requireString(req.body.phoneNumber, 'phoneNumber').trim();
+  const newPassword = requireString(req.body.newPassword, 'newPassword');
+  const normalized = V.normalizePhone(rawPhone);
+  const user = await User.findOne({ phoneNumber: normalized }).select('+password');
+  if (!user) throw httpError(404, 'No account found matching this phone number.');
+  user.password = newPassword;
+  await user.save();
+  res.json({ reset: true });
+}));
+
 // GET /api/auth/me/stats  (Profile & Dashboard stats computed from MongoDB)
 router.get('/me/stats', authenticate, asyncHandler(async (req, res) => {
   const monthStart = new Date();
@@ -165,13 +200,26 @@ router.get('/me/stats', authenticate, asyncHandler(async (req, res) => {
   monthStart.setHours(0, 0, 0, 0);
 
   const userPostIds = await Post.distinct('_id', { user: req.user._id });
-  const [postsCount, likesCount, approvedCount, monthlyVerified] = await Promise.all([
+  const { DetectionSession, Detection } = require('../models');
+  const userSessionIds = await DetectionSession.distinct('_id', { user: req.user._id });
+
+  const [postsCount, likesCount, approvedCount, monthlyReports, monthlyDetections] = await Promise.all([
     Post.countDocuments({ user: req.user._id }),
     Reaction.countDocuments({ post: { $in: userPostIds }, reactionType: 'like' }),
     Reaction.countDocuments({ post: { $in: userPostIds }, reactionType: 'helpful' }),
-    HazardReport.countDocuments({ user: req.user._id, reportStatus: 'approved', createdAt: { $gte: monthStart } }),
+    HazardReport.countDocuments({
+      user: req.user._id,
+      reportStatus: { $in: ['approved', 'pending'] },
+      createdAt: { $gte: monthStart },
+    }),
+    Detection.countDocuments({
+      session: { $in: userSessionIds },
+      status: 'confirmed',
+      detectedAt: { $gte: monthStart },
+    }),
   ]);
 
+  const monthlyVerified = monthlyReports + monthlyDetections;
   res.json({
     reputationScore: req.user.reputationScore || 0,
     postsCount,

@@ -19,15 +19,24 @@ router.post('/', authenticate, asyncHandler(async (req, res) => {
     description: data.description,
     status: 'active',
   });
+  const isAnonymous = req.user.settings?.anonymizeHazardReports !== false;
   if (data.address && !hazard.address) hazard.address = data.address;
   if (data.evidenceImageUrl && !hazard.imageUrl) hazard.imageUrl = data.evidenceImageUrl;
-  if (!hazard.verificationSource) hazard.verificationSource = 'Community report';
+  hazard.verificationSource = isAnonymous
+    ? 'Anonymous community report'
+    : `Report by ${req.user.fullName || 'Driver'}`;
   await hazard.save();
 
   const report = await HazardReport.create({
     ...data,
     user: req.user._id,
     hazard: hazard._id,
+    reportStatus: 'approved',
+  });
+  await notifyUsers([req.user._id], {
+    type: 'report_approved',
+    title: 'Hazard reported on map',
+    message: `Your ${data.reportedHazardType} report${data.address ? ` at ${data.address}` : ''} is active on the map.`,
   });
   res.status(201).json({ report, hazard });
 }));
