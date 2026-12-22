@@ -61,13 +61,18 @@ class RouteHazardGraph {
 
   static const double _hazardInfluenceRadiusMeters = 120.0;
 
-  /// Evaluates all candidate Google Maps routes using a Dijkstra-weighted hazard graph
-  /// and returns them sorted from safest (lowest graph cost) to riskiest.
+  /// Evaluates all candidate routes and selects the **accurate shortest path**,
+  /// only picking an alternative when it is close in length (<= 1.25x shortest)
+  /// and genuinely safer (avoids far, inaccurate detours).
   static List<ScoredRouteResult> rankRoutesByHazardGraph({
     required List<MapsRouteOption> candidates,
     required List<HazardModel> hazards,
   }) {
     if (candidates.isEmpty) return const [];
+
+    final minDistanceMeters = candidates
+        .map((r) => r.distanceMeters)
+        .reduce((a, b) => a < b ? a : b);
 
     final results = candidates.map((route) {
       final points = route.points;
@@ -80,7 +85,7 @@ class RouteHazardGraph {
         );
       }
 
-      // Build graph adjacency list for this route's waypoints
+      // Build graph adjacency list using true point-to-segment distance
       final n = points.length;
       final adj = List<List<GraphEdge>>.generate(n, (_) => []);
       final matchedHazards = <String, HazardModel>{};
@@ -98,8 +103,9 @@ class RouteHazardGraph {
           if (d <= _hazardInfluenceRadiusMeters) {
             near.add(h);
             matchedHazards[h.id] = h;
-            final severityFactor = h.isHighSeverity ? 450.0 : 220.0;
-            penalty += severityFactor * (1.0 - (d / (_hazardInfluenceRadiusMeters + 1)));
+            final severityFactor = h.isHighSeverity ? 90.0 : 45.0;
+            penalty +=
+                severityFactor * (1.0 - (d / (_hazardInfluenceRadiusMeters + 1)));
           }
         }
 
@@ -112,18 +118,23 @@ class RouteHazardGraph {
         );
       }
 
-      // Run Dijkstra from node 0 -> node n-1
       final cost = _dijkstraShortestCost(adj, 0, n - 1);
       final hazardCount = matchedHazards.length;
       final highCount =
           matchedHazards.values.where((h) => h.isHighSeverity).length;
-      final safetyScore = (100 - (hazardCount * 12) - (highCount * 8)).clamp(15, 100);
+      final safetyScore =
+          (100 - (hazardCount * 12) - (highCount * 8)).clamp(15, 100);
+
+      // Penalize excessive detours (> 25% longer than the shortest route)
+      final detourPenalty = route.distanceMeters > minDistanceMeters * 1.25
+          ? (route.distanceMeters - minDistanceMeters) * 4.0
+          : 0.0;
 
       return ScoredRouteResult(
         route: route,
         hazardsOnRoute: matchedHazards.values.toList(),
         safetyScorePercent: safetyScore,
-        graphCost: cost,
+        graphCost: cost + detourPenalty,
       );
     }).toList();
 
@@ -163,15 +174,23 @@ class RouteHazardGraph {
     return dist[target];
   }
 
+  /// True perpendicular point-to-segment distance using local equirectangular projection.
   static double _distanceToSegmentMeters(LatLng p, LatLng a, LatLng b) {
-    final dA = _haversineMeters(p, a);
-    final dB = _haversineMeters(p, b);
-    final mid = LatLng(
-      (a.latitude + b.latitude) / 2,
-      (a.longitude + b.longitude) / 2,
-    );
-    final dMid = _haversineMeters(p, mid);
-    return math.min(dMid, math.min(dA, dB));
+    const r = 6371000.0;
+    final cosLat = math.cos(_deg2rad(p.latitude));
+    final ax = _deg2rad(a.longitude - p.longitude) * cosLat * r;
+    final ay = _deg2rad(a.latitude - p.latitude) * r;
+    final bx = _deg2rad(b.longitude - p.longitude) * cosLat * r;
+    final by = _deg2rad(b.latitude - p.latitude) * r;
+
+    final dx = bx - ax;
+    final dy = by - ay;
+    final lenSq = dx * dx + dy * dy;
+    if (lenSq == 0) return math.sqrt(ax * ax + ay * ay);
+    final t = (-(ax * dx + ay * dy) / lenSq).clamp(0.0, 1.0);
+    final projX = ax + t * dx;
+    final projY = ay + t * dy;
+    return math.sqrt(projX * projX + projY * projY);
   }
 
   static double _haversineMeters(LatLng a, LatLng b) {

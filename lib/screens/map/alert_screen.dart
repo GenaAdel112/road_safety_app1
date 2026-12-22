@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:latlong2/latlong.dart' as osm;
 import 'package:road_safety_app/constants/app_assets.dart';
@@ -36,6 +37,7 @@ class _AlertScreenState extends State<AlertScreen> {
   ({HazardModel hazard, double distanceMeters})? _nearbyAlert;
   String? _lastAlertedHazardId;
   bool _gpsStarted = false;
+  bool _fittedRouteOnce = false;
 
   @override
   void didChangeDependencies() {
@@ -55,13 +57,13 @@ class _AlertScreenState extends State<AlertScreen> {
   }
 
   Future<void> _initTripTracking() async {
-    final pos = await GoogleMapsService.getCurrentLocation();
+    final arg = ModalRoute.of(context)?.settings.arguments;
+    final scoredRoute = arg is ScoredRouteResult ? arg : null;
+    final fix = await GoogleMapsService.getCurrentLocationDetailed();
     if (!mounted) return;
-    setState(() => _currentGps = pos);
-    _evaluateProximity(pos);
-    try {
-      _mapController.move(osm.LatLng(pos.latitude, pos.longitude), 14.2);
-    } catch (_) {}
+    setState(() => _currentGps = fix.position);
+    _evaluateProximity(fix.position);
+    _fitRouteOrCenter(scoredRoute, fix.position);
 
     _gpsSub?.cancel();
     _gpsSub = GoogleMapsService.watchPositionStream().listen((livePos) {
@@ -69,6 +71,27 @@ class _AlertScreenState extends State<AlertScreen> {
       setState(() => _currentGps = livePos);
       _evaluateProximity(livePos);
     });
+  }
+
+  void _fitRouteOrCenter(ScoredRouteResult? scoredRoute, gmaps.LatLng pos) {
+    try {
+      final pts = scoredRoute?.route.points
+              .map((p) => osm.LatLng(p.latitude, p.longitude))
+              .toList() ??
+          const <osm.LatLng>[];
+      if (pts.length >= 2 && !_fittedRouteOnce) {
+        _fittedRouteOnce = true;
+        final bounds = LatLngBounds.fromPoints(pts);
+        _mapController.fitCamera(
+          CameraFit.bounds(
+            bounds: bounds,
+            padding: const EdgeInsets.fromLTRB(48, 120, 48, 110),
+          ),
+        );
+      } else {
+        _mapController.move(osm.LatLng(pos.latitude, pos.longitude), 15.0);
+      }
+    } catch (_) {}
   }
 
   void _evaluateProximity(gmaps.LatLng pos) {
@@ -113,21 +136,26 @@ class _AlertScreenState extends State<AlertScreen> {
             .map((p) => osm.LatLng(p.latitude, p.longitude))
             .toList() ??
         const <osm.LatLng>[];
-    // Route starts from user's blue dot and ends at destination
-    final List<osm.LatLng> routePoints;
-    if (rawRoutePoints.isNotEmpty) {
-      routePoints = [
-        blueDotPoint,
-        ...rawRoutePoints.skip(1),
-      ];
-    } else {
-      routePoints = [blueDotPoint];
-    }
+    // Preserve the exact shortest OSRM polyline without distorting the start point
+    final List<osm.LatLng> routePoints =
+        rawRoutePoints.isNotEmpty ? rawRoutePoints : [blueDotPoint];
 
     final filteredHazards = appState.hazards.where((h) {
+      final typeLower = h.type.toLowerCase();
+      final statusLower = h.resolutionStatus.toLowerCase();
       return switch (_selectedFilterKey) {
-        'potholes' => h.type.toLowerCase().contains('pothole'),
-        'speed_bump' => h.type.toLowerCase().contains('speed'),
+        'near_me' => Geolocator.distanceBetween(
+              _currentGps.latitude,
+              _currentGps.longitude,
+              h.latitude,
+              h.longitude,
+            ) <=
+            5000,
+        'potholes' => typeLower.contains('pothole'),
+        'speed_bumps' => typeLower.contains('speed'),
+        'approved' =>
+          statusLower.contains('active') || statusLower.contains('approved'),
+        'pending' => statusLower.contains('pending'),
         _ => true,
       };
     }).toList();

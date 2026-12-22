@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:camera/camera.dart';
@@ -17,6 +18,7 @@ import 'package:road_safety_app/services/deployment_ai_service.dart';
 import 'package:road_safety_app/services/fcm_service.dart';
 import 'package:road_safety_app/services/google_maps_service.dart';
 import 'package:road_safety_app/services/hazard_alert_sound.dart';
+import 'package:road_safety_app/services/offline_yolo_detector.dart';
 import 'package:road_safety_app/services/route_hazard_graph.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
@@ -45,15 +47,25 @@ class _MainMapScreenState extends State<MainMapScreen> {
   );
   ApiRoadSafetyRepository? _api;
   bool _gpsInitialized = false;
+  bool _followUserGps = true;
+  bool _isLocating = false;
   bool _isCameraSplitOpen = false;
+  bool _isCameraInitializing = false;
   bool _isAnalyzingFrame = false;
+  bool _isStreaming = false;
+  bool _isAdaptiveFallbackRunning = false;
+  bool _isDisposed = false;
+  bool _cameraPermissionDenied = false;
+  String? _cameraError;
   CameraController? _bgCameraController;
-  Timer? _bgDetectionTimer;
   StreamSubscription<gmaps.LatLng>? _gpsSub;
   String? _lastAlertedHazardId;
   DateTime? _lastAiReportAt;
   String? _lastAiHazardType;
   String? _lastDetectionLabel;
+  int _lastInferenceMs = 0;
+  String? _cachedLocationLabel;
+  DateTime? _lastGeocodeAt;
 
   @override
   void didChangeDependencies() {
@@ -87,62 +99,133 @@ class _MainMapScreenState extends State<MainMapScreen> {
 
   @override
   void dispose() {
+    _isDisposed = true;
+    _isAdaptiveFallbackRunning = false;
     _gpsSub?.cancel();
-    _bgDetectionTimer?.cancel();
-    _bgCameraController?.dispose();
+    final controller = _bgCameraController;
+    _bgCameraController = null;
+    unawaited(_disposeCameraSafely(controller));
     HazardAlertSound.stop();
     unawaited(DeploymentAiService.stopMapSession(_api));
     _mapController.dispose();
     super.dispose();
   }
 
-  Future<void> _initLocation() async {
-    final enabled = await GoogleMapsService.isLocationServiceEnabled();
-    if (!enabled && mounted && widget.isActiveTab) {
-      final ar = AppStateScope.of(context).isArabicHint;
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(ar ? 'تفعيل الـ GPS' : 'Enable GPS Location'),
-          content: Text(
-            ar
-                ? 'يرجى تفعيل خدمة الموقع (GPS) لعرض مكانك الفعلي والعوائق القريبة على الخريطة.'
-                : 'Please enable GPS location to see your live position and nearby road hazards.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(ar ? 'لاحقاً' : 'Later'),
-            ),
-            TextButton(
-              onPressed: () async {
-                Navigator.pop(ctx);
-                await GoogleMapsService.openLocationSettings();
-              },
-              child: Text(ar ? 'تفعيل الآن' : 'Enable Now'),
-            ),
-          ],
-        ),
-      );
+  Future<void> _disposeCameraSafely(CameraController? controller) async {
+    if (controller == null) return;
+    try {
+      if (controller.value.isStreamingImages) {
+        await controller.stopImageStream();
+      }
+    } catch (_) {}
+    try {
+      await controller.dispose();
+    } catch (_) {}
+  }
+
+  Future<void> _stopImageStreamSafely(CameraController? controller) async {
+    if (controller == null || !_isStreaming) return;
+    _isStreaming = false;
+    try {
+      if (controller.value.isInitialized &&
+          controller.value.isStreamingImages) {
+        await controller.stopImageStream();
+      }
+    } catch (e) {
+      debugPrint('Main map stopImageStream skipped: $e');
     }
+  }
 
-    final pos = await GoogleMapsService.getCurrentLocation();
-    if (!mounted) return;
-    final nextCenter = osm.LatLng(pos.latitude, pos.longitude);
-    setState(() => _currentCenter = nextCenter);
-    _mapController.move(nextCenter, 14.5);
-    await AppStateScope.of(context).refreshHazards();
-    if (!mounted) return;
-    _checkNearbyHazardsAndAlert(pos);
+  Future<void> _initLocation({
+    bool promptIfDisabled = true,
+    bool showSpinner = false,
+  }) async {
+    if (showSpinner && mounted) setState(() => _isLocating = true);
+    final ar = mounted ? AppStateScope.of(context).isArabicHint : false;
+    try {
+      final fix = await GoogleMapsService.getCurrentLocationDetailed();
+      if (!mounted) return;
 
-    _gpsSub?.cancel();
-    _gpsSub = GoogleMapsService.watchPositionStream().listen((livePos) {
-      if (!mounted || !widget.isActiveTab) return;
-      final moved = osm.LatLng(livePos.latitude, livePos.longitude);
-      setState(() => _currentCenter = moved);
-      _mapController.move(moved, _mapController.camera.zoom);
-      _checkNearbyHazardsAndAlert(livePos);
-    });
+      if (fix.status == LocationFixStatus.serviceDisabled) {
+        AppFeedback.showWarning(
+          context,
+          ar
+              ? 'يرجى تفعيل خدمة الموقع (GPS) لعرض موقعك الحقيقي بدقة.'
+              : 'Turn on GPS location services to see your accurate position.',
+          title: ar ? 'الـ GPS متوقف' : 'GPS Disabled',
+        );
+        if (promptIfDisabled && widget.isActiveTab) {
+          await showDialog<void>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(ar ? 'تفعيل الـ GPS' : 'Enable GPS Location'),
+              content: Text(
+                ar
+                    ? 'يرجى تفعيل خدمة الموقع (GPS) لعرض مكانك الفعلي والعوائق القريبة على الخريطة.'
+                    : 'Please enable GPS location to see your live position and nearby road hazards.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(ar ? 'لاحقاً' : 'Later'),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    await GoogleMapsService.openLocationSettings();
+                  },
+                  child: Text(ar ? 'تفعيل الآن' : 'Enable Now'),
+                ),
+              ],
+            ),
+          );
+        }
+      } else if (fix.status == LocationFixStatus.permissionDenied) {
+        AppFeedback.showWarning(
+          context,
+          ar
+              ? 'تم رفض إذن الموقع. فعّل الإذن من إعدادات التطبيق.'
+              : 'Location permission denied. Enable it in app settings.',
+          title: ar ? 'إذن الموقع مطلوب' : 'Location Permission',
+        );
+      } else if (fix.isFallback) {
+        AppFeedback.showWarning(
+          context,
+          ar
+              ? 'تعذر الحصول على إشارة GPS دقيقة حالياً، يتم عرض آخر موقع معروف.'
+              : 'Waiting for accurate GPS signal — showing last known location.',
+        );
+      }
+
+      final nextCenter = osm.LatLng(fix.position.latitude, fix.position.longitude);
+      if (!mounted) return;
+      setState(() => _currentCenter = nextCenter);
+      if (_followUserGps) {
+        _mapController.move(nextCenter, 15.0);
+      }
+      await AppStateScope.of(context).refreshHazards();
+      if (!mounted) return;
+      _checkNearbyHazardsAndAlert(fix.position);
+
+      _gpsSub?.cancel();
+      _gpsSub = GoogleMapsService.watchPositionStream().listen((livePos) {
+        if (!mounted || !widget.isActiveTab) return;
+        final moved = osm.LatLng(livePos.latitude, livePos.longitude);
+        setState(() => _currentCenter = moved);
+        if (_followUserGps) {
+          _mapController.move(moved, _mapController.camera.zoom);
+        }
+        _checkNearbyHazardsAndAlert(livePos);
+      });
+    } finally {
+      if (showSpinner && mounted) setState(() => _isLocating = false);
+    }
+  }
+
+  Future<void> _recenterOnUser() async {
+    setState(() => _followUserGps = true);
+    _mapController.move(_currentCenter, 15.5);
+    await _initLocation(promptIfDisabled: true, showSpinner: true);
   }
 
   void _checkNearbyHazardsAndAlert(gmaps.LatLng userPos) {
@@ -171,7 +254,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
           ? 'تحذير: ${match.hazard.localizedType(true)} على بعد $dist متر!'
           : '${match.hazard.type} ahead in $dist m — slow down!',
       title: ar ? 'خطر قريب على الطريق' : 'Nearby Road Hazard',
-      duration: const Duration(seconds: 5),
+      duration: const Duration(milliseconds: 3500),
     );
   }
 
@@ -195,6 +278,9 @@ class _MainMapScreenState extends State<MainMapScreen> {
     }
     setState(() {
       _isCameraSplitOpen = true;
+      _isCameraInitializing = true;
+      _cameraError = null;
+      _cameraPermissionDenied = false;
       _lastDetectionLabel = null;
     });
     await DeploymentAiService.startMapSession(_api);
@@ -202,49 +288,248 @@ class _MainMapScreenState extends State<MainMapScreen> {
   }
 
   void _stopCameraSplit() {
-    _bgDetectionTimer?.cancel();
-    _bgDetectionTimer = null;
+    _isAdaptiveFallbackRunning = false;
+    _isStreaming = false;
     final controller = _bgCameraController;
     _bgCameraController = null;
-    unawaited(controller?.dispose());
+    unawaited(_disposeCameraSafely(controller));
     unawaited(DeploymentAiService.stopMapSession(_api));
     if (mounted) {
       setState(() {
         _isCameraSplitOpen = false;
+        _isCameraInitializing = false;
         _isAnalyzingFrame = false;
+        _cameraError = null;
+        _cameraPermissionDenied = false;
         _lastDetectionLabel = null;
       });
     }
   }
 
-  /// Opens the device camera and sends a snapshot every 2 seconds to the
-  /// Deployment AI model ONLY while on the Map page with split view open.
+  /// Opens the rear camera with proper format/error handling and runs live
+  /// frame streaming paced directly by the model's measured inference speed.
   Future<void> _initBackgroundCameraLoop() async {
+    if (mounted) {
+      setState(() {
+        _isCameraInitializing = true;
+        _cameraError = null;
+        _cameraPermissionDenied = false;
+      });
+    }
+    final oldController = _bgCameraController;
+    _bgCameraController = null;
+    _isStreaming = false;
+    _isAdaptiveFallbackRunning = false;
+    await _disposeCameraSafely(oldController);
+
     try {
       final cameras = await availableCameras();
-      if (cameras.isEmpty || !mounted || !_isCameraSplitOpen) return;
+      if (_isDisposed || !mounted || !_isCameraSplitOpen) return;
+      if (cameras.isEmpty) {
+        setState(() {
+          _isCameraInitializing = false;
+          _cameraError = 'No camera found on this device.';
+        });
+        return;
+      }
       final backCam = cameras.firstWhere(
         (c) => c.lensDirection == CameraLensDirection.back,
         orElse: () => cameras.first,
       );
       final controller = CameraController(
         backCam,
-        ResolutionPreset.low,
+        ResolutionPreset.medium,
         enableAudio: false,
+        imageFormatGroup: Platform.isIOS
+            ? ImageFormatGroup.bgra8888
+            : ImageFormatGroup.yuv420,
       );
       await controller.initialize();
-      if (!mounted || !_isCameraSplitOpen || !widget.isActiveTab) {
-        await controller.dispose();
+      if (_isDisposed || !mounted || !_isCameraSplitOpen || !widget.isActiveTab) {
+        await _disposeCameraSafely(controller);
         return;
       }
-      setState(() => _bgCameraController = controller);
-      _bgDetectionTimer?.cancel();
-      _bgDetectionTimer = Timer.periodic(
-        const Duration(seconds: 2),
-        (_) => unawaited(_captureAndDetectInBackground()),
-      );
+      setState(() {
+        _bgCameraController = controller;
+        _isCameraInitializing = false;
+        _cameraError = null;
+      });
+      await _startAdaptiveStream();
+    } on CameraException catch (e) {
+      if (!mounted) return;
+      final denied = e.code.toLowerCase().contains('denied') ||
+          e.code.toLowerCase().contains('permission') ||
+          e.code.toLowerCase().contains('access');
+      setState(() {
+        _isCameraInitializing = false;
+        _cameraPermissionDenied = denied;
+        _cameraError = denied
+            ? 'Camera permission is denied. Enable it in Settings.'
+            : (e.description?.trim().isNotEmpty == true
+                ? e.description!.trim()
+                : 'Could not open the camera (${e.code}).');
+      });
     } catch (e) {
-      debugPrint('Background camera init skipped: $e');
+      debugPrint('Background camera init error: $e');
+      if (!mounted) return;
+      setState(() {
+        _isCameraInitializing = false;
+        _cameraError = 'Could not start live camera preview.';
+      });
+    }
+  }
+
+  Future<void> _startAdaptiveStream() async {
+    final controller = _bgCameraController;
+    if (_isDisposed ||
+        !mounted ||
+        !_isCameraSplitOpen ||
+        !widget.isActiveTab ||
+        controller == null ||
+        !controller.value.isInitialized) {
+      return;
+    }
+    if (_isStreaming) return;
+    try {
+      await controller.startImageStream(_onCameraStreamFrame);
+      _isStreaming = true;
+      _isAdaptiveFallbackRunning = false;
+    } catch (e) {
+      debugPrint('Main map startImageStream unavailable, using adaptive loop: $e');
+      _isStreaming = false;
+      _startAdaptiveFallbackLoop();
+    }
+  }
+
+  void _startAdaptiveFallbackLoop() {
+    if (_isAdaptiveFallbackRunning || _isDisposed) return;
+    _isAdaptiveFallbackRunning = true;
+    unawaited(() async {
+      while (_isAdaptiveFallbackRunning &&
+          !_isDisposed &&
+          mounted &&
+          _isCameraSplitOpen &&
+          widget.isActiveTab &&
+          _bgCameraController != null &&
+          _bgCameraController!.value.isInitialized) {
+        final sw = Stopwatch()..start();
+        await _captureAndDetectInBackground();
+        final elapsed = sw.elapsedMilliseconds;
+        final waitMs =
+            (_lastInferenceMs > 0 ? _lastInferenceMs ~/ 4 : elapsed ~/ 4)
+                .clamp(16, 250);
+        await Future<void>.delayed(Duration(milliseconds: waitMs));
+      }
+      _isAdaptiveFallbackRunning = false;
+    }());
+  }
+
+  Future<String> _getCachedOrFreshLocationLabel(double lat, double lng) async {
+    final now = DateTime.now();
+    if (_cachedLocationLabel != null &&
+        _lastGeocodeAt != null &&
+        now.difference(_lastGeocodeAt!) < const Duration(seconds: 15)) {
+      return _cachedLocationLabel!;
+    }
+    _lastGeocodeAt = now;
+    final coordsLabel = '${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}';
+    final fallback = _cachedLocationLabel ?? 'Live GPS ($coordsLabel)';
+    unawaited(() async {
+      final addr = await GoogleMapsService.reverseGeocode(lat, lng);
+      if (addr != null && addr.isNotEmpty) {
+        _cachedLocationLabel = addr;
+      }
+    }());
+    return fallback;
+  }
+
+  Future<void> _onCameraStreamFrame(CameraImage frame) async {
+    if (_isDisposed ||
+        !mounted ||
+        !widget.isActiveTab ||
+        !_isCameraSplitOpen ||
+        _isAnalyzingFrame) {
+      return;
+    }
+    final appState = AppStateScope.of(context);
+    if (!appState.visionDetection) return;
+
+    _isAnalyzingFrame = true;
+    try {
+      final lat = _currentCenter.latitude;
+      final lng = _currentCenter.longitude;
+      final locationLabel = await _getCachedOrFreshLocationLabel(lat, lng);
+
+      final res = await DeploymentAiService.detectCameraFrame(
+        frame: frame,
+        latitude: lat,
+        longitude: lng,
+        api: _api,
+        createPost: true,
+        locationLabel: locationLabel,
+      );
+
+      if (!mounted || _isDisposed || !_isCameraSplitOpen) return;
+
+      final updatedMs = res.inferenceMs > 0
+          ? res.inferenceMs
+          : OfflineYoloDetector.lastInferenceMs;
+
+      if (res.detections.isEmpty) {
+        if ((updatedMs - _lastInferenceMs).abs() >= 4 ||
+            _lastInferenceMs == 0 ||
+            _lastDetectionLabel != null) {
+          setState(() {
+            _lastInferenceMs = updatedMs;
+            _lastDetectionLabel = null;
+          });
+        }
+        return;
+      }
+
+      final top = res.detections.first;
+      final now = DateTime.now();
+      final isCooldown = _lastAiReportAt != null &&
+          _lastAiHazardType == top.hazardType &&
+          now.difference(_lastAiReportAt!) < const Duration(seconds: 10);
+
+      setState(() {
+        _lastInferenceMs = updatedMs;
+        _lastDetectionLabel = '${top.className} (${top.confidencePercent}%)';
+      });
+      if (isCooldown) return;
+      _lastAiReportAt = now;
+      _lastAiHazardType = top.hazardType;
+
+      HazardAlertSound.playFiveSecondAlert(force: true);
+
+      if (res.hazard != null || res.post != null) {
+        appState.addAtomicAiDetectionResult(
+          hazard: res.hazard,
+          post: res.post,
+        );
+      } else if (_api == null || !_api!.client.hasToken) {
+        final jpeg = await OfflineYoloDetector.encodeCameraImageToJpeg(frame);
+        final dataUri =
+            jpeg != null ? 'data:image/jpeg;base64,${base64Encode(jpeg)}' : null;
+        final isPothole = top.hazardType == 'pothole';
+        final hazardTypeLabel = isPothole ? 'Pothole' : 'Speed Bump';
+        await appState.addCommunityPostAsync(
+          topic: isPothole ? 'Pothole Alert' : 'Speed Bump',
+          locationOverride: locationLabel,
+          isAiVerified: true,
+          pendingApproval: true,
+          latitude: lat,
+          longitude: lng,
+          description:
+              'Live AI Detection (${top.confidencePercent}%): $hazardTypeLabel detected at $locationLabel.',
+          imageAssetPath: dataUri,
+        );
+      }
+    } catch (e) {
+      debugPrint('Background AI stream error: $e');
+    } finally {
+      _isAnalyzingFrame = false;
     }
   }
 
@@ -257,7 +542,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
     } catch (_) {}
   }
 
-  Future<void> _captureAndDetectInBackground() async {
+  Future<void> _captureAndDetectInBackground({bool manual = false}) async {
     if (!mounted ||
         !widget.isActiveTab ||
         !_isCameraSplitOpen ||
@@ -268,6 +553,11 @@ class _MainMapScreenState extends State<MainMapScreen> {
     }
     final appState = AppStateScope.of(context);
     if (!appState.visionDetection) return;
+
+    final wasStreaming = _isStreaming;
+    if (wasStreaming && manual) {
+      await _stopImageStreamSafely(_bgCameraController);
+    }
 
     setState(() => _isAnalyzingFrame = true);
     String? tempPath;
@@ -280,44 +570,58 @@ class _MainMapScreenState extends State<MainMapScreen> {
         return;
       }
 
-      final coordsLabel =
-          '${_currentCenter.latitude.toStringAsFixed(4)}, ${_currentCenter.longitude.toStringAsFixed(4)}';
-      final resolvedAddr = await GoogleMapsService.reverseGeocode(
-        _currentCenter.latitude,
-        _currentCenter.longitude,
-      );
-      final locationLabel = (resolvedAddr != null && resolvedAddr.isNotEmpty)
-          ? resolvedAddr
-          : 'Live GPS ($coordsLabel)';
+      final lat = _currentCenter.latitude;
+      final lng = _currentCenter.longitude;
+      final locationLabel = await _getCachedOrFreshLocationLabel(lat, lng);
 
       final res = await DeploymentAiService.detectFrameAndCreatePost(
         imageBase64: dataUri,
         imagePath: file.path,
-        latitude: _currentCenter.latitude,
-        longitude: _currentCenter.longitude,
+        latitude: lat,
+        longitude: lng,
         api: _api,
         createPost: true,
         locationLabel: locationLabel,
       );
 
-      if (!mounted || !_isCameraSplitOpen || res.detections.isEmpty) {
+      if (!mounted || !_isCameraSplitOpen) {
         await _safeDeleteFile(file.path);
-        if (mounted) setState(() => _lastDetectionLabel = null);
+        return;
+      }
+      final ms = res.inferenceMs > 0
+          ? res.inferenceMs
+          : OfflineYoloDetector.lastInferenceMs;
+
+      if (res.detections.isEmpty) {
+        await _safeDeleteFile(file.path);
+        if (!mounted) return;
+        setState(() {
+          _lastInferenceMs = ms;
+          _lastDetectionLabel = null;
+        });
+        if (manual) {
+          final ar = appState.isArabicHint;
+          AppFeedback.showInfo(
+            context,
+            ar
+                ? 'الطريق سليم — لم يُرصد خطر (${ms}ms).'
+                : 'Clear road — no hazard detected (${ms}ms).',
+          );
+        }
         return;
       }
 
       final top = res.detections.first;
       final now = DateTime.now();
-      final isCooldown = _lastAiReportAt != null &&
+      final isCooldown = !manual &&
+          _lastAiReportAt != null &&
           _lastAiHazardType == top.hazardType &&
-          now.difference(_lastAiReportAt!) < const Duration(seconds: 12);
+          now.difference(_lastAiReportAt!) < const Duration(seconds: 10);
 
-      if (mounted) {
-        setState(
-          () => _lastDetectionLabel =
-              '${top.className} (${top.confidencePercent}%)',
-        );
-      }
+      setState(() {
+        _lastInferenceMs = ms;
+        _lastDetectionLabel = '${top.className} (${top.confidencePercent}%)';
+      });
       if (isCooldown) {
         await _safeDeleteFile(file.path);
         return;
@@ -333,7 +637,6 @@ class _MainMapScreenState extends State<MainMapScreen> {
           post: res.post,
         );
       } else {
-        // Offline / unauthenticated local preview mode
         final isPothole = top.hazardType == 'pothole';
         final hazardTypeLabel = isPothole ? 'Pothole' : 'Speed Bump';
         await appState.addCommunityPostAsync(
@@ -341,21 +644,27 @@ class _MainMapScreenState extends State<MainMapScreen> {
           locationOverride: locationLabel,
           isAiVerified: true,
           pendingApproval: true,
-          latitude: _currentCenter.latitude,
-          longitude: _currentCenter.longitude,
+          latitude: lat,
+          longitude: lng,
           description:
               'Live AI Detection (${top.confidencePercent}%): $hazardTypeLabel detected at $locationLabel.',
           imageAssetPath: dataUri,
         );
       }
 
-      // Remove temporary local file once encoded and uploaded
       await _safeDeleteFile(file.path);
     } catch (e) {
       debugPrint('Background AI frame error: $e');
       if (tempPath != null) await _safeDeleteFile(tempPath);
     } finally {
       if (mounted) setState(() => _isAnalyzingFrame = false);
+      if (wasStreaming &&
+          manual &&
+          _isCameraSplitOpen &&
+          widget.isActiveTab &&
+          !_isDisposed) {
+        await _startAdaptiveStream();
+      }
     }
   }
 
@@ -363,12 +672,22 @@ class _MainMapScreenState extends State<MainMapScreen> {
     if (_isAnalyzingFrame || !mounted) return;
     final appState = AppStateScope.of(context);
     final ar = appState.isArabicHint;
+    final wasStreaming = _isStreaming;
+    if (wasStreaming) {
+      await _stopImageStreamSafely(_bgCameraController);
+    }
+
     final path = fromCamera
         ? await MediaPickerHelper.pickFromCamera(
             lowDataMode: appState.lowDataMode)
         : await MediaPickerHelper.pickFromGallery(
             lowDataMode: appState.lowDataMode);
-    if (path == null || !mounted) return;
+    if (path == null || !mounted) {
+      if (wasStreaming && _isCameraSplitOpen && widget.isActiveTab) {
+        await _startAdaptiveStream();
+      }
+      return;
+    }
 
     setState(() => _isAnalyzingFrame = true);
     try {
@@ -395,23 +714,29 @@ class _MainMapScreenState extends State<MainMapScreen> {
         locationLabel: locationLabel,
       );
       if (!mounted) return;
+      final ms = res.inferenceMs > 0
+          ? res.inferenceMs
+          : OfflineYoloDetector.lastInferenceMs;
       if (res.detections.isEmpty) {
-        setState(() => _lastDetectionLabel = ar ? 'الطريق سليم' : 'Clear');
+        setState(() {
+          _lastInferenceMs = ms;
+          _lastDetectionLabel = ar ? 'الطريق سليم' : 'Clear';
+        });
         AppFeedback.showInfo(
           context,
           ar
-              ? 'لم يكتشف الموديل حفر أو مطبات في هذه الصورة.'
-              : 'No potholes or speed bumps detected in this photo.',
+              ? 'لم يكتشف الموديل حفر أو مطبات في هذه الصورة (${ms}ms).'
+              : 'No potholes or speed bumps detected (${ms}ms).',
         );
         await _safeDeleteFile(path);
         return;
       }
 
       final top = res.detections.first;
-      setState(
-        () => _lastDetectionLabel =
-            '${top.className} (${top.confidencePercent}%)',
-      );
+      setState(() {
+        _lastInferenceMs = ms;
+        _lastDetectionLabel = '${top.className} (${top.confidencePercent}%)';
+      });
       HazardAlertSound.playFiveSecondAlert(force: true);
       if (res.hazard != null || res.post != null) {
         appState.addAtomicAiDetectionResult(
@@ -428,24 +753,71 @@ class _MainMapScreenState extends State<MainMapScreen> {
       await _safeDeleteFile(path);
     } finally {
       if (mounted) setState(() => _isAnalyzingFrame = false);
+      if (wasStreaming && _isCameraSplitOpen && widget.isActiveTab) {
+        await _startAdaptiveStream();
+      }
     }
   }
 
   List<HazardModel> _filteredHazards(List<HazardModel> hazards) {
     return hazards.where((h) {
+      final typeLower = h.type.toLowerCase();
+      final statusLower = h.resolutionStatus.toLowerCase();
       return switch (_selectedFilterKey) {
-        'potholes' => h.type.toLowerCase().contains('pothole'),
-        'speed_bump' => h.type.toLowerCase().contains('speed'),
         'near_me' => Geolocator.distanceBetween(
               _currentCenter.latitude,
               _currentCenter.longitude,
               h.latitude,
               h.longitude,
             ) <=
-            1500,
+            5000,
+        'potholes' => typeLower.contains('pothole'),
+        'speed_bumps' => typeLower.contains('speed'),
+        'approved' =>
+          statusLower.contains('active') || statusLower.contains('approved'),
+        'pending' => statusLower.contains('pending'),
         _ => true,
       };
     }).toList();
+  }
+
+  Widget _buildCameraPreview(CameraController controller) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = constraints.biggest;
+        if (!size.isFinite || size.width <= 0 || size.height <= 0) {
+          return const SizedBox.shrink();
+        }
+        final rawAspect = controller.value.aspectRatio;
+        final isLandscape =
+            MediaQuery.orientationOf(context) == Orientation.landscape;
+        final safeAspect =
+            (rawAspect.isFinite && rawAspect > 0) ? rawAspect : (4 / 3);
+        final previewAspect = isLandscape ? safeAspect : (1 / safeAspect);
+        final boxAspect = size.width / size.height;
+
+        final double childWidth;
+        final double childHeight;
+        if (boxAspect > previewAspect) {
+          childWidth = size.width;
+          childHeight = size.width / previewAspect;
+        } else {
+          childHeight = size.height;
+          childWidth = size.height * previewAspect;
+        }
+
+        return ClipRect(
+          child: OverflowBox(
+            alignment: Alignment.center,
+            minWidth: childWidth,
+            maxWidth: childWidth,
+            minHeight: childHeight,
+            maxHeight: childHeight,
+            child: CameraPreview(controller),
+          ),
+        );
+      },
+    );
   }
 
   @override
@@ -454,6 +826,9 @@ class _MainMapScreenState extends State<MainMapScreen> {
     final ar = appState.isArabicHint;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final visibleHazards = _filteredHazards(appState.hazards);
+    final speedLabel = _lastInferenceMs > 0
+        ? '${_lastInferenceMs}ms'
+        : (ar ? 'تكيّفي' : 'adaptive');
 
     final mapStack = Stack(
       fit: StackFit.expand,
@@ -462,7 +837,12 @@ class _MainMapScreenState extends State<MainMapScreen> {
           mapController: _mapController,
           options: MapOptions(
             initialCenter: _currentCenter,
-            initialZoom: 14.2,
+            initialZoom: 14.5,
+            onPositionChanged: (_, hasGesture) {
+              if (hasGesture && _followUserGps) {
+                setState(() => _followUserGps = false);
+              }
+            },
           ),
           children: [
             TileLayer(
@@ -490,18 +870,18 @@ class _MainMapScreenState extends State<MainMapScreen> {
                   ),
                 ),
                 ...visibleHazards.map((hazard) {
-        return Marker(
-          point: osm.LatLng(hazard.latitude, hazard.longitude),
-          width: 36,
-          height: 36,
-          child: HazardPinWidget(
-            isHighSeverity: hazard.isHighSeverity,
-            onTap: () => MapHazardDetailsSheet.show(
-              context,
-              hazard: hazard,
-            ),
-          ),
-        );
+                  return Marker(
+                    point: osm.LatLng(hazard.latitude, hazard.longitude),
+                    width: 36,
+                    height: 36,
+                    child: HazardPinWidget(
+                      isHighSeverity: hazard.isHighSeverity,
+                      onTap: () => MapHazardDetailsSheet.show(
+                        context,
+                        hazard: hazard,
+                      ),
+                    ),
+                  );
                 }),
               ],
             ),
@@ -550,6 +930,27 @@ class _MainMapScreenState extends State<MainMapScreen> {
                   height: 20,
                 ),
               ),
+              const SizedBox(height: 10),
+              _MapCircleAction(
+                tooltip: ar ? 'موقعي الحالي' : 'My Location',
+                onTap: _recenterOnUser,
+                child: _isLocating
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.secondary,
+                        ),
+                      )
+                    : Icon(
+                        Icons.my_location_rounded,
+                        size: 20,
+                        color: _followUserGps
+                            ? Colors.blueAccent
+                            : AppColors.secondary,
+                      ),
+              ),
             ],
           ),
         ),
@@ -592,21 +993,19 @@ class _MainMapScreenState extends State<MainMapScreen> {
                       Text(
                         AppStrings.byBool(
                           ar,
-                          '${visibleHazards.length} hazards nearby',
-                          '${visibleHazards.length} مخاطر قريبة منك',
+                          '${visibleHazards.length} hazards shown',
+                          '${visibleHazards.length} مخاطر معروضة',
                         ),
                         style: AppTextStyles.bodyMedium.copyWith(
-                          color: isDark
-                              ? AppColors.white
-                              : AppColors.darkInk,
+                          color: isDark ? AppColors.white : AppColors.darkInk,
                         ),
                       ),
                       Text(
                         _isCameraSplitOpen
                             ? AppStrings.byBool(
                                 ar,
-                                'YOLO11n AI Camera Active (2s live scan)',
-                                'كاميرا الذكاء الاصطناعي نشطة (فحص كل ثانيتين)',
+                                'YOLO11n AI Camera Active (speed: $speedLabel)',
+                                'كاميرا الذكاء الاصطناعي نشطة (السرعة: $speedLabel)',
                               )
                             : AppStrings.byBool(
                                 ar,
@@ -649,33 +1048,75 @@ class _MainMapScreenState extends State<MainMapScreen> {
             children: [
               if (_bgCameraController != null &&
                   _bgCameraController!.value.isInitialized)
-                ClipRect(
-                  child: FittedBox(
-                    fit: BoxFit.cover,
-                    child: SizedBox(
-                      width:
-                          _bgCameraController!.value.previewSize?.height ?? 640,
-                      height:
-                          _bgCameraController!.value.previewSize?.width ?? 480,
-                      child: CameraPreview(_bgCameraController!),
-                    ),
-                  ),
-                )
+                _buildCameraPreview(_bgCameraController!)
               else
                 Container(
                   color: Colors.black,
+                  padding: const EdgeInsets.all(16),
                   alignment: Alignment.center,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const CircularProgressIndicator(color: AppColors.primary),
+                      if (_isCameraInitializing)
+                        const CircularProgressIndicator(
+                          color: AppColors.primary,
+                        )
+                      else
+                        const Icon(
+                          Icons.videocam_off_outlined,
+                          color: Colors.white70,
+                          size: 36,
+                        ),
                       const SizedBox(height: 8),
                       Text(
-                        ar
-                            ? 'جاري تشغيل الكاميرا...'
-                            : 'Starting AI camera...',
+                        _isCameraInitializing
+                            ? (ar
+                                ? 'جاري تشغيل الكاميرا...'
+                                : 'Starting AI camera...')
+                            : (_cameraError ??
+                                (ar
+                                    ? 'تعذر تشغيل الكاميرا'
+                                    : 'Unable to start camera')),
+                        textAlign: TextAlign.center,
                         style: const TextStyle(color: Colors.white70),
                       ),
+                      if (!_isCameraInitializing) ...[
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.primary,
+                                foregroundColor: AppColors.darkInk,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 6,
+                                ),
+                              ),
+                              onPressed: _initBackgroundCameraLoop,
+                              icon: const Icon(Icons.refresh, size: 15),
+                              label: Text(ar ? 'إعادة المحاولة' : 'Retry'),
+                            ),
+                            if (_cameraPermissionDenied)
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                  side: const BorderSide(color: Colors.white54),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
+                                  ),
+                                ),
+                                onPressed: () =>
+                                    GoogleMapsService.openAppSettings(),
+                                icon: const Icon(Icons.settings, size: 15),
+                                label: Text(ar ? 'الإعدادات' : 'Settings'),
+                              ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -686,49 +1127,52 @@ class _MainMapScreenState extends State<MainMapScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.65),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _isAnalyzingFrame
-                                ? Icons.radar
-                                : Icons.visibility_outlined,
-                            color: _lastDetectionLabel != null
-                                ? Colors.amber
-                                : Colors.greenAccent,
-                            size: 16,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            _lastDetectionLabel != null
-                                ? (ar
-                                    ? 'تم رصد: $_lastDetectionLabel'
-                                    : 'Detected: $_lastDetectionLabel')
-                                : (_isAnalyzingFrame
-                                    ? (ar
-                                        ? 'جاري فحص الصورة...'
-                                        : 'Analyzing frame...')
-                                    : (ar
-                                        ? 'AI يراقب كل ثانيتين...'
-                                        : 'AI scanning every 2s...')),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.65),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _lastDetectionLabel != null
+                                  ? Icons.warning_amber_rounded
+                                  : Icons.visibility_outlined,
+                              color: _lastDetectionLabel != null
+                                  ? Colors.amber
+                                  : Colors.greenAccent,
+                              size: 16,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                _lastDetectionLabel != null
+                                    ? (ar
+                                        ? 'رُصد: $_lastDetectionLabel · $speedLabel'
+                                        : 'Detected: $_lastDetectionLabel · $speedLabel')
+                                    : (ar
+                                        ? 'AI بث مباشر · $speedLabel'
+                                        : 'AI live · $speedLabel'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
+                    const SizedBox(width: 8),
                     Material(
                       color: Colors.black.withValues(alpha: 0.65),
                       shape: const CircleBorder(),
@@ -762,9 +1206,8 @@ class _MainMapScreenState extends State<MainMapScreen> {
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      onPressed: _isAnalyzingFrame
-                          ? null
-                          : () => _captureAndDetectInBackground(),
+                      onPressed: () =>
+                          _captureAndDetectInBackground(manual: true),
                       icon: const Icon(Icons.camera_alt_outlined, size: 15),
                       label: Text(ar ? 'فحص الآن' : 'Scan Now'),
                     ),
@@ -782,9 +1225,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      onPressed: _isAnalyzingFrame
-                          ? null
-                          : () => _scanPickedPhoto(fromCamera: false),
+                      onPressed: () => _scanPickedPhoto(fromCamera: false),
                       icon: const Icon(Icons.photo_library_outlined, size: 15),
                       label: Text(ar ? 'صورة' : 'Photo'),
                     ),

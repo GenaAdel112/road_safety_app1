@@ -3,7 +3,7 @@ import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
 
-/// Shared map filter chips bar used by both MainMapScreen and AlertScreen.
+/// Shared map filter chips bar matching the Community page filters.
 class MapFilterBar extends StatelessWidget {
   const MapFilterBar({
     super.key,
@@ -16,16 +16,21 @@ class MapFilterBar extends StatelessWidget {
 
   static const List<String> filterKeys = [
     'near_me',
-    'potholes',
-    'speed_bump',
     'all',
+    'potholes',
+    'speed_bumps',
+    'approved',
+    'pending',
   ];
 
   static String labelFor(String key, bool ar) {
     return switch (key) {
       'near_me' => AppStrings.byBool(ar, 'Near me', 'بالقرب مني'),
+      'all' => AppStrings.byBool(ar, 'All', 'الكل'),
       'potholes' => AppStrings.byBool(ar, 'Potholes', 'حفر'),
-      'speed_bump' => AppStrings.byBool(ar, 'Speed bump', 'مطبات'),
+      'speed_bumps' => AppStrings.byBool(ar, 'Speed bumps', 'مطبات صناعية'),
+      'approved' => AppStrings.byBool(ar, 'Approved', 'معتمدة'),
+      'pending' => AppStrings.byBool(ar, 'Pending approve', 'بانتظار الموافقة'),
       _ => AppStrings.byBool(ar, 'All', 'الكل'),
     };
   }

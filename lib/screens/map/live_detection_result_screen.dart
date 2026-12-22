@@ -33,6 +33,7 @@ class LiveDetectionResultScreen extends StatefulWidget {
 class _LiveDetectionResultScreenState extends State<LiveDetectionResultScreen> {
   final TransformationController _zoomController = TransformationController();
   double _currentScale = 1.0;
+  int _rotationQuarterTurns = 0;
 
   @override
   void dispose() {
@@ -47,38 +48,71 @@ class _LiveDetectionResultScreenState extends State<LiveDetectionResultScreen> {
     setState(() => _currentScale = clamped);
   }
 
+  void _rotateRight() {
+    setState(() {
+      _rotationQuarterTurns = (_rotationQuarterTurns + 1) % 4;
+      _zoomController.value = Matrix4.identity();
+      _currentScale = 1.0;
+    });
+  }
+
   void _openFullscreenPhoto(String imagePath) {
+    int fullTurns = _rotationQuarterTurns;
     showDialog<void>(
       context: context,
       barrierColor: Colors.black87,
-      builder: (ctx) => Dialog.fullscreen(
-        backgroundColor: Colors.black,
-        child: Stack(
-          children: [
-            Center(
-              child: InteractiveViewer(
-                minScale: 1.0,
-                maxScale: 6.0,
-                child: AppAssetImage(
-                  assetPath: imagePath,
-                  fit: BoxFit.contain,
-                ),
-              ),
-            ),
-            Positioned(
-              top: 36,
-              right: 16,
-              child: SafeArea(
-                child: CircleAvatar(
-                  backgroundColor: Colors.black54,
-                  child: IconButton(
-                    icon: const Icon(Icons.close, color: Colors.white),
-                    onPressed: () => Navigator.pop(ctx),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => Dialog.fullscreen(
+          backgroundColor: Colors.black,
+          child: Stack(
+            children: [
+              Center(
+                child: InteractiveViewer(
+                  minScale: 1.0,
+                  maxScale: 6.0,
+                  child: RotatedBox(
+                    quarterTurns: fullTurns,
+                    child: AppAssetImage(
+                      assetPath: imagePath,
+                      fit: BoxFit.contain,
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+              Positioned(
+                top: 24,
+                right: 16,
+                child: SafeArea(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CircleAvatar(
+                        backgroundColor: Colors.black54,
+                        child: IconButton(
+                          tooltip: 'Rotate',
+                          icon: const Icon(
+                            Icons.rotate_right_rounded,
+                            color: Colors.white,
+                          ),
+                          onPressed: () => setDialogState(
+                            () => fullTurns = (fullTurns + 1) % 4,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      CircleAvatar(
+                        backgroundColor: Colors.black54,
+                        child: IconButton(
+                          icon: const Icon(Icons.close, color: Colors.white),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -118,7 +152,6 @@ class _LiveDetectionResultScreenState extends State<LiveDetectionResultScreen> {
           .firstOrNull;
     }
 
-    // Resolve the exact details for this specific hazard or post
     final String displayType = hazard?.localizedType(ar) ??
         (post?.hazardType != null
             ? AppStrings.hazardType(ar, post!.hazardType!)
@@ -173,7 +206,8 @@ class _LiveDetectionResultScreenState extends State<LiveDetectionResultScreen> {
             ? switch (post.status.toLowerCase()) {
                 'approved' => AppStrings.byBool(ar, 'Approved', 'مقبول'),
                 'rejected' => AppStrings.byBool(ar, 'Rejected', 'مرفوض'),
-                _ => AppStrings.byBool(ar, 'Pending approval', 'بانتظار الموافقة'),
+                _ =>
+                  AppStrings.byBool(ar, 'Pending approval', 'بانتظار الموافقة'),
               }
             : AppStrings.byBool(ar, 'Pending review', 'قيد المراجعة'));
 
@@ -185,13 +219,13 @@ class _LiveDetectionResultScreenState extends State<LiveDetectionResultScreen> {
                 ? hazard!.imageAssetPath
                 : null);
 
-    final String descriptionText = (post?.localizedDescription(ar).trim().isNotEmpty ==
-                true
-            ? post!.localizedDescription(ar)
-            : null) ??
-        (hazard?.localizedDescription(ar).trim().isNotEmpty == true
-            ? hazard!.localizedDescription(ar)
-            : '');
+    final String descriptionText =
+        (post?.localizedDescription(ar).trim().isNotEmpty == true
+                ? post!.localizedDescription(ar)
+                : null) ??
+            (hazard?.localizedDescription(ar).trim().isNotEmpty == true
+                ? hazard!.localizedDescription(ar)
+                : '');
 
     final String distanceOrTime = hazard != null
         ? hazard.localizedDistance(ar)
@@ -219,136 +253,165 @@ class _LiveDetectionResultScreenState extends State<LiveDetectionResultScreen> {
                 child: Column(
                   children: [
                     if (imagePath != null) ...[
-                      Container(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: isDark
-                                ? AppColors.borderDark
-                                : AppColors.secondary,
-                            width: 2,
-                          ),
-                        ),
-                        child: Stack(
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(12),
-                              child: GestureDetector(
-                                onDoubleTap: () {
-                                  _setZoom(_currentScale > 1.2 ? 1.0 : 2.5);
-                                },
-                                child: SizedBox(
-                                  height: 250,
-                                  width: double.infinity,
-                                  child: InteractiveViewer(
-                                    transformationController: _zoomController,
-                                    minScale: 1.0,
-                                    maxScale: 5.0,
-                                    onInteractionEnd: (_) {
-                                      setState(() {
-                                        _currentScale = _zoomController.value
-                                            .getMaxScaleOnAxis();
-                                      });
-                                    },
-                                    child: AppAssetImage(
-                                      assetPath: imagePath,
-                                      width: double.infinity,
-                                      height: 250,
-                                      fit: BoxFit.contain,
+                      // Tightly-fitted frame wraps the exact rotated photo bounds
+                      Center(
+                        child: GestureDetector(
+                          onDoubleTap: () {
+                            _setZoom(_currentScale > 1.2 ? 1.0 : 2.5);
+                          },
+                          child: InteractiveViewer(
+                            transformationController: _zoomController,
+                            minScale: 1.0,
+                            maxScale: 5.0,
+                            clipBehavior: Clip.none,
+                            onInteractionEnd: (_) {
+                              setState(() {
+                                _currentScale =
+                                    _zoomController.value.getMaxScaleOnAxis();
+                              });
+                            },
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                maxHeight: 340,
+                              ),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: isDark
+                                        ? AppColors.borderDark
+                                        : AppColors.secondary,
+                                    width: 2.2,
+                                  ),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(2),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(11),
+                                    child: RotatedBox(
+                                      quarterTurns: _rotationQuarterTurns,
+                                      child: Stack(
+                                        children: [
+                                          AppAssetImage(
+                                            assetPath: imagePath,
+                                            fit: BoxFit.contain,
+                                          ),
+                                          if (isHighSeverity)
+                                            const Positioned(
+                                              left: 8,
+                                              top: 8,
+                                              child: HighDangerPillBadge(),
+                                            ),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
                             ),
-                            if (isHighSeverity)
-                              const Positioned(
-                                left: 12,
-                                top: 12,
-                                child: HighDangerPillBadge(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      // Photo controls bar positioned cleanly below the fitted frame
+                      Container(
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? AppColors.cardDark
+                              : AppColors.secondary,
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip:
+                                  AppStrings.byBool(ar, 'Zoom out', 'تصغير'),
+                              constraints: const BoxConstraints(
+                                minWidth: 34,
+                                minHeight: 34,
                               ),
-                            Positioned(
-                              right: 10,
-                              bottom: 10,
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.65),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                  vertical: 2,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    IconButton(
-                                      tooltip: AppStrings.byBool(
-                                          ar, 'Zoom out', 'تصغير'),
-                                      constraints: const BoxConstraints(
-                                        minWidth: 32,
-                                        minHeight: 32,
-                                      ),
-                                      padding: EdgeInsets.zero,
-                                      iconSize: 18,
-                                      color: Colors.white,
-                                      onPressed: () =>
-                                          _setZoom(_currentScale - 0.5),
-                                      icon: const Icon(Icons.zoom_out_rounded),
-                                    ),
-                                    Text(
-                                      '${_currentScale.toStringAsFixed(1)}x',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    IconButton(
-                                      tooltip: AppStrings.byBool(
-                                          ar, 'Zoom in', 'تكبير'),
-                                      constraints: const BoxConstraints(
-                                        minWidth: 32,
-                                        minHeight: 32,
-                                      ),
-                                      padding: EdgeInsets.zero,
-                                      iconSize: 18,
-                                      color: Colors.white,
-                                      onPressed: () =>
-                                          _setZoom(_currentScale + 0.5),
-                                      icon: const Icon(Icons.zoom_in_rounded),
-                                    ),
-                                    if (_currentScale > 1.05)
-                                      IconButton(
-                                        tooltip: AppStrings.byBool(
-                                            ar, 'Reset zoom', 'إعادة ضبط'),
-                                        constraints: const BoxConstraints(
-                                          minWidth: 32,
-                                          minHeight: 32,
-                                        ),
-                                        padding: EdgeInsets.zero,
-                                        iconSize: 18,
-                                        color: Colors.white,
-                                        onPressed: () => _setZoom(1.0),
-                                        icon: const Icon(Icons.refresh_rounded),
-                                      ),
-                                    IconButton(
-                                      tooltip: AppStrings.byBool(
-                                          ar, 'Fullscreen', 'ملء الشاشة'),
-                                      constraints: const BoxConstraints(
-                                        minWidth: 32,
-                                        minHeight: 32,
-                                      ),
-                                      padding: EdgeInsets.zero,
-                                      iconSize: 18,
-                                      color: Colors.white,
-                                      onPressed: () =>
-                                          _openFullscreenPhoto(imagePath),
-                                      icon:
-                                          const Icon(Icons.fullscreen_rounded),
-                                    ),
-                                  ],
+                              padding: EdgeInsets.zero,
+                              iconSize: 19,
+                              color: Colors.white,
+                              onPressed: () => _setZoom(_currentScale - 0.5),
+                              icon: const Icon(Icons.zoom_out_rounded),
+                            ),
+                            Padding(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 2),
+                              child: Text(
+                                '${_currentScale.toStringAsFixed(1)}x',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
+                            ),
+                            IconButton(
+                              tooltip:
+                                  AppStrings.byBool(ar, 'Zoom in', 'تكبير'),
+                              constraints: const BoxConstraints(
+                                minWidth: 34,
+                                minHeight: 34,
+                              ),
+                              padding: EdgeInsets.zero,
+                              iconSize: 19,
+                              color: Colors.white,
+                              onPressed: () => _setZoom(_currentScale + 0.5),
+                              icon: const Icon(Icons.zoom_in_rounded),
+                            ),
+                            IconButton(
+                              tooltip:
+                                  AppStrings.byBool(ar, 'Rotate photo', 'تدوير'),
+                              constraints: const BoxConstraints(
+                                minWidth: 34,
+                                minHeight: 34,
+                              ),
+                              padding: EdgeInsets.zero,
+                              iconSize: 19,
+                              color: AppColors.primary,
+                              onPressed: _rotateRight,
+                              icon: const Icon(Icons.rotate_right_rounded),
+                            ),
+                            if (_currentScale > 1.05 ||
+                                _rotationQuarterTurns != 0)
+                              IconButton(
+                                tooltip: AppStrings.byBool(
+                                    ar, 'Reset view', 'إعادة ضبط'),
+                                constraints: const BoxConstraints(
+                                  minWidth: 34,
+                                  minHeight: 34,
+                                ),
+                                padding: EdgeInsets.zero,
+                                iconSize: 19,
+                                color: Colors.white,
+                                onPressed: () {
+                                  setState(() {
+                                    _rotationQuarterTurns = 0;
+                                    _zoomController.value = Matrix4.identity();
+                                    _currentScale = 1.0;
+                                  });
+                                },
+                                icon: const Icon(Icons.refresh_rounded),
+                              ),
+                            IconButton(
+                              tooltip: AppStrings.byBool(
+                                  ar, 'Fullscreen', 'ملء الشاشة'),
+                              constraints: const BoxConstraints(
+                                minWidth: 34,
+                                minHeight: 34,
+                              ),
+                              padding: EdgeInsets.zero,
+                              iconSize: 19,
+                              color: Colors.white,
+                              onPressed: () => _openFullscreenPhoto(imagePath),
+                              icon: const Icon(Icons.fullscreen_rounded),
                             ),
                           ],
                         ),
@@ -357,8 +420,8 @@ class _LiveDetectionResultScreenState extends State<LiveDetectionResultScreen> {
                       Text(
                         AppStrings.byBool(
                           ar,
-                          'Pinch, double-tap, or use controls to zoom photo',
-                          'قرّب بإصبعيك أو اضغط مرتين أو استخدم الأزرار لتكبير الصورة',
+                          'Pinch, double-tap, zoom, or rotate the photo',
+                          'قرّب بإصبعيك أو اضغط مرتين أو استخدم الأزرار للتكبير والتدوير',
                         ),
                         style: AppTextStyles.caption,
                       ),

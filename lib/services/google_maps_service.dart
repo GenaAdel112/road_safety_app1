@@ -25,12 +25,38 @@ class PlaceSuggestion {
     required this.placeId,
     this.latitude,
     this.longitude,
+    this.distanceMeters,
   });
 
   final String description;
   final String placeId;
   final double? latitude;
   final double? longitude;
+  final double? distanceMeters;
+
+  String? get formattedDistance {
+    final d = distanceMeters;
+    if (d == null || !d.isFinite) return null;
+    if (d < 1000) return '${d.round()} m';
+    if (d < 10000) return '${(d / 1000).toStringAsFixed(1)} km';
+    return '${(d / 1000).round()} km';
+  }
+}
+
+enum LocationFixStatus { ok, serviceDisabled, permissionDenied, timeout }
+
+class LocationFixResult {
+  const LocationFixResult({
+    required this.position,
+    required this.status,
+    this.accuracyMeters,
+    this.isFallback = false,
+  });
+
+  final LatLng position;
+  final LocationFixStatus status;
+  final double? accuracyMeters;
+  final bool isFallback;
 }
 
 /// Open-Source Map & Routing Service (OpenStreetMap Nominatim + OSRM + GPS).
@@ -39,6 +65,8 @@ class GoogleMapsService {
   GoogleMapsService._();
 
   static const LatLng defaultAswanCenter = LatLng(24.0889, 32.8998);
+  static LatLng? _lastRealFix;
+  static LatLng? get lastKnownRealLocation => _lastRealFix;
 
   static Future<bool> isLocationServiceEnabled() =>
       Geolocator.isLocationServiceEnabled();
@@ -46,19 +74,34 @@ class GoogleMapsService {
   static Future<bool> openLocationSettings() =>
       Geolocator.openLocationSettings();
 
+  static Future<bool> openAppSettings() => Geolocator.openAppSettings();
+
   static Stream<LatLng> watchPositionStream() {
     return Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: 5,
+        accuracy: LocationAccuracy.bestForNavigation,
+        distanceFilter: 4,
       ),
-    ).map((p) => LatLng(p.latitude, p.longitude));
+    ).where((p) => p.accuracy <= 120).map((p) {
+      final fix = LatLng(p.latitude, p.longitude);
+      _lastRealFix = fix;
+      return fix;
+    });
   }
 
-  static Future<LatLng> getCurrentLocation() async {
+  /// Obtains the most accurate real GPS fix available with multi-stage
+  /// fallback (`high` -> `lastKnown` -> `medium`), never silently discarding
+  /// a valid fix with a too-short timeout.
+  static Future<LocationFixResult> getCurrentLocationDetailed() async {
     try {
       final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) return defaultAswanCenter;
+      if (!serviceEnabled) {
+        return LocationFixResult(
+          position: _lastRealFix ?? defaultAswanCenter,
+          status: LocationFixStatus.serviceDisabled,
+          isFallback: _lastRealFix == null,
+        );
+      }
 
       var permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
@@ -66,79 +109,173 @@ class GoogleMapsService {
       }
       if (permission == LocationPermission.denied ||
           permission == LocationPermission.deniedForever) {
-        return defaultAswanCenter;
+        return LocationFixResult(
+          position: _lastRealFix ?? defaultAswanCenter,
+          status: LocationFixStatus.permissionDenied,
+          isFallback: _lastRealFix == null,
+        );
       }
 
-      final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 5),
-        ),
+      // Stage 1: Accurate fresh GPS fix (up to 12s for real hardware lock)
+      try {
+        final pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            timeLimit: Duration(seconds: 12),
+          ),
+        );
+        final fix = LatLng(pos.latitude, pos.longitude);
+        _lastRealFix = fix;
+        return LocationFixResult(
+          position: fix,
+          status: LocationFixStatus.ok,
+          accuracyMeters: pos.accuracy,
+        );
+      } catch (_) {}
+
+      // Stage 2: Lower-power network/fused fix (fast indoors)
+      try {
+        final pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.medium,
+            timeLimit: Duration(seconds: 6),
+          ),
+        );
+        final fix = LatLng(pos.latitude, pos.longitude);
+        _lastRealFix = fix;
+        return LocationFixResult(
+          position: fix,
+          status: LocationFixStatus.ok,
+          accuracyMeters: pos.accuracy,
+        );
+      } catch (_) {}
+
+      // Stage 3: Cached last known OS position (much better than hardcoded center)
+      try {
+        final last = await Geolocator.getLastKnownPosition();
+        if (last != null) {
+          final fix = LatLng(last.latitude, last.longitude);
+          _lastRealFix = fix;
+          return LocationFixResult(
+            position: fix,
+            status: LocationFixStatus.ok,
+            accuracyMeters: last.accuracy,
+          );
+        }
+      } catch (_) {}
+
+      return LocationFixResult(
+        position: _lastRealFix ?? defaultAswanCenter,
+        status: LocationFixStatus.timeout,
+        isFallback: _lastRealFix == null,
       );
-      return LatLng(pos.latitude, pos.longitude);
     } catch (e) {
-      debugPrint('Geolocator fallback to Aswan: $e');
-      return defaultAswanCenter;
+      debugPrint('Geolocator fallback: $e');
+      return LocationFixResult(
+        position: _lastRealFix ?? defaultAswanCenter,
+        status: LocationFixStatus.timeout,
+        isFallback: _lastRealFix == null,
+      );
     }
   }
 
-  /// Searches places using OpenStreetMap Nominatim.
-  static Future<List<PlaceSuggestion>> searchPlaces(String query) async {
+  static Future<LatLng> getCurrentLocation() async {
+    final result = await getCurrentLocationDetailed();
+    return result.position;
+  }
+
+  /// Searches places using OpenStreetMap Nominatim, strongly biased toward
+  /// [near] (current GPS location) and sorted strictly nearest-first so
+  /// searching in Aswan shows Aswan places before Cairo.
+  static Future<List<PlaceSuggestion>> searchPlaces(
+    String query, {
+    LatLng? near,
+  }) async {
     final trimmed = query.trim();
     if (trimmed.length < 2) return const [];
+    final center = near ?? _lastRealFix ?? defaultAswanCenter;
+
     try {
-      final uri = Uri.https(
-        'nominatim.openstreetmap.org',
-        '/search',
-        {
-          'q': trimmed,
-          'format': 'json',
-          'limit': '5',
-          'countrycodes': 'eg',
-        },
-      );
-      final data = await _getJsonDynamic(uri);
-      if (data is! List) return const [];
-      return data.whereType<Map<String, dynamic>>().map((p) {
-        final lat = double.tryParse((p['lat'] ?? '').toString());
-        final lon = double.tryParse((p['lon'] ?? '').toString());
-        return PlaceSuggestion(
-          description: (p['display_name'] ?? '').toString(),
-          placeId: '${p['lat']},${p['lon']}',
-          latitude: lat,
-          longitude: lon,
+      // ~40 km bounding box around the user's current position
+      const delta = 0.38;
+      final minLon = (center.longitude - delta).toStringAsFixed(4);
+      final maxLon = (center.longitude + delta).toStringAsFixed(4);
+      final minLat = (center.latitude - delta).toStringAsFixed(4);
+      final maxLat = (center.latitude + delta).toStringAsFixed(4);
+
+      Future<List<PlaceSuggestion>> queryNominatim({
+        required bool bounded,
+      }) async {
+        final uri = Uri.https(
+          'nominatim.openstreetmap.org',
+          '/search',
+          {
+            'q': trimmed,
+            'format': 'json',
+            'limit': '12',
+            'countrycodes': 'eg',
+            'addressdetails': '1',
+            'viewbox': '$minLon,$maxLat,$maxLon,$minLat',
+            'bounded': bounded ? '1' : '0',
+          },
         );
-      }).toList();
+        final data = await _getJsonDynamic(uri);
+        if (data is! List) return const [];
+        return data.whereType<Map<String, dynamic>>().map((p) {
+          final lat = double.tryParse((p['lat'] ?? '').toString());
+          final lon = double.tryParse((p['lon'] ?? '').toString());
+          final dist = (lat != null && lon != null)
+              ? Geolocator.distanceBetween(
+                  center.latitude,
+                  center.longitude,
+                  lat,
+                  lon,
+                )
+              : null;
+          return PlaceSuggestion(
+            description: (p['display_name'] ?? '').toString(),
+            placeId: '${p['lat']},${p['lon']}',
+            latitude: lat,
+            longitude: lon,
+            distanceMeters: dist,
+          );
+        }).toList();
+      }
+
+      // First try strictly nearby results (~40 km), then widen & sort nearest-first
+      final results = await queryNominatim(bounded: true);
+      if (results.length < 5) {
+        final wider = await queryNominatim(bounded: false);
+        final seen = <String>{for (final r in results) r.placeId};
+        for (final item in wider) {
+          if (seen.add(item.placeId)) results.add(item);
+        }
+      }
+
+      results.sort((a, b) {
+        final dA = a.distanceMeters ?? double.infinity;
+        final dB = b.distanceMeters ?? double.infinity;
+        return dA.compareTo(dB);
+      });
+      return results.take(8).toList();
     } catch (e) {
       debugPrint('Nominatim search error: $e');
       return const [];
     }
   }
 
-  /// Geocodes an address using OpenStreetMap Nominatim.
-  static Future<LatLng?> geocodeAddress(String address) async {
+  /// Geocodes an address using OpenStreetMap Nominatim, biased nearest to [near].
+  static Future<LatLng?> geocodeAddress(
+    String address, {
+    LatLng? near,
+  }) async {
     if (address.trim().isEmpty) return null;
-    try {
-      final uri = Uri.https(
-        'nominatim.openstreetmap.org',
-        '/search',
-        {
-          'q': address.trim(),
-          'format': 'json',
-          'limit': '1',
-        },
-      );
-      final data = await _getJsonDynamic(uri);
-      if (data is! List || data.isEmpty) return null;
-      final first = data.first as Map<String, dynamic>;
-      final lat = double.tryParse((first['lat'] ?? '').toString());
-      final lon = double.tryParse((first['lon'] ?? '').toString());
-      if (lat == null || lon == null) return null;
-      return LatLng(lat, lon);
-    } catch (e) {
-      debugPrint('Nominatim geocode error: $e');
-      return null;
-    }
+    final results = await searchPlaces(address.trim(), near: near);
+    final withCoords = results
+        .where((r) => r.latitude != null && r.longitude != null)
+        .firstOrNull;
+    if (withCoords == null) return null;
+    return LatLng(withCoords.latitude!, withCoords.longitude!);
   }
 
   /// Reverse-geocodes GPS coordinates into a short readable address (Nominatim).
@@ -162,7 +299,10 @@ class GoogleMapsService {
         final parts = <String>[
           if ((addr['road'] ?? '').toString().trim().isNotEmpty)
             addr['road'].toString().trim(),
-          if ((addr['suburb'] ?? addr['neighbourhood'] ?? addr['quarter'] ?? '')
+          if ((addr['suburb'] ??
+                  addr['neighbourhood'] ??
+                  addr['quarter'] ??
+                  '')
               .toString()
               .trim()
               .isNotEmpty)
@@ -188,33 +328,35 @@ class GoogleMapsService {
     }
   }
 
-  /// Fetches real driving routes + alternatives from OSRM open-source router.
+  /// Fetches real shortest routes + alternatives from OSRM open-source router.
   static Future<List<MapsRouteOption>> fetchDirections({
     required LatLng origin,
     required String destinationQuery,
     LatLng? destinationLatLng,
+    String profile = 'driving', // 'driving' | 'foot' | 'bike'
   }) async {
     final target = destinationLatLng ??
-        await geocodeAddress(destinationQuery) ??
+        await geocodeAddress(destinationQuery, near: origin) ??
         LatLng(origin.latitude + 0.012, origin.longitude + 0.011);
 
     try {
       final path =
-          '/route/v1/driving/${origin.longitude},${origin.latitude};${target.longitude},${target.latitude}';
+          '/route/v1/$profile/${origin.longitude},${origin.latitude};${target.longitude},${target.latitude}';
       final uri = Uri.https(
         'router.project-osrm.org',
         path,
         {
-          'alternatives': 'true',
+          'alternatives': '3',
           'overview': 'full',
           'geometries': 'polyline',
+          'steps': 'false',
         },
       );
       final data = await _getJsonDynamic(uri);
       if (data is Map<String, dynamic>) {
         final routes = data['routes'] as List<dynamic>? ?? const [];
         if (routes.isNotEmpty) {
-          return routes.asMap().entries.map((entry) {
+          final parsed = routes.asMap().entries.map((entry) {
             final idx = entry.key;
             final r = entry.value as Map<String, dynamic>;
             final distMeters = (r['distance'] as num?)?.round() ?? 1500;
@@ -223,12 +365,16 @@ class GoogleMapsService {
             final poly = (r['geometry'] ?? '').toString();
             final points = decodePolyline(poly);
             return MapsRouteOption(
-              summary: idx == 0 ? 'OSRM Primary Route' : 'OSRM Alternative $idx',
+              summary:
+                  idx == 0 ? 'Shortest Route' : 'Alternative Route $idx',
               points: points.isNotEmpty ? points : [origin, target],
               distanceMeters: distMeters,
               durationText: '$durMins mins',
             );
           }).toList();
+          // Always ensure shortest physical route comes first
+          parsed.sort((a, b) => a.distanceMeters.compareTo(b.distanceMeters));
+          return parsed;
         }
       }
     } catch (e) {

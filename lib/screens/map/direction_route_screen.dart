@@ -99,8 +99,12 @@ class _DirectionRouteScreenState extends State<DirectionRouteScreen> {
       return;
     }
     setState(() => _isSearchingPlaces = true);
-    _searchDebounce = Timer(const Duration(milliseconds: 350), () async {
-      final results = await GoogleMapsService.searchPlaces(trimmed);
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () async {
+      final biasCenter = _editingStart
+          ? _originLatLng
+          : (_selectedOriginCoords ?? _originLatLng);
+      final results =
+          await GoogleMapsService.searchPlaces(trimmed, near: biasCenter);
       if (!mounted) return;
       final activeText = _editingStart
           ? _startController.text.trim()
@@ -186,14 +190,17 @@ class _DirectionRouteScreenState extends State<DirectionRouteScreen> {
         );
       } else {
         originCoords = _selectedOriginCoords ??
-            (await GoogleMapsService.geocodeAddress(startText)) ??
+            (await GoogleMapsService.geocodeAddress(
+              startText,
+              near: _originLatLng,
+            )) ??
             _originLatLng;
         originLabel = startText;
       }
 
       final destCoords = explicitDestCoords ??
           _selectedDestCoords ??
-          await GoogleMapsService.geocodeAddress(destText);
+          await GoogleMapsService.geocodeAddress(destText, near: originCoords);
       if (destCoords == null) {
         if (!mounted) return;
         AppFeedback.showWarning(
@@ -207,10 +214,16 @@ class _DirectionRouteScreenState extends State<DirectionRouteScreen> {
         return;
       }
 
+      final profile = switch (_selectedModeIndex) {
+        3 => 'foot',
+        4 => 'bike',
+        _ => 'driving',
+      };
       final candidates = await GoogleMapsService.fetchDirections(
         origin: originCoords,
         destinationQuery: destText,
         destinationLatLng: destCoords,
+        profile: profile,
       );
       final ranked = RouteHazardGraph.rankRoutesByHazardGraph(
         candidates: candidates,
@@ -599,6 +612,17 @@ class _DirectionRouteScreenState extends State<DirectionRouteScreen> {
                                                     : AppColors.darkInk,
                                               ),
                                             ),
+                                            trailing: s.formattedDistance != null
+                                                ? Text(
+                                                    s.formattedDistance!,
+                                                    style: AppTextStyles.caption
+                                                        .copyWith(
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color: AppColors.primary,
+                                                    ),
+                                                  )
+                                                : null,
                                           );
                                         },
                                       )

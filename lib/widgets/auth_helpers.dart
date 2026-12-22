@@ -414,16 +414,25 @@ Future<void> completeSocialAuth(BuildContext context, String provider) async {
   } on PlatformException catch (e) {
     if (!context.mounted) return;
     final detail = (e.message ?? e.code).trim();
-    final msg = e.code == 'sign_in_failed'
-        ? (detail.contains('ApiException: 10') || detail.contains(': 10')
-            ? (ar
-                ? 'إعداد Google Sign-In غير مكتمل لهذا التطبيق (خطأ 10: تأكد من إضافة بصمة SHA-1 واسم الحزمة com.example.road_safety_app في Google Cloud Console).'
-                : 'Google Sign-In is not configured for this build (Error 10: add your SHA-1 fingerprint and package com.example.road_safety_app in Google Cloud Console).')
-            : (ar
-                ? 'تعذر تسجيل الدخول بجوجل ($detail).'
-                : 'Google Sign-In failed ($detail).'))
-        : AppErrorMapper.friendlyMessage(e, isArabic: ar);
-    AppFeedback.showError(context, msg);
+    final lower = detail.toLowerCase();
+    final String msg;
+    if (lower.contains('cannot masquerade') || lower.contains('9510193')) {
+      msg = ar
+          ? 'لا يمكن تشغيل تسجيل دخول جوجل داخل تطبيق مستنسخ أو مجلد آمن (Work Profile / Dual App). افتح النسخة الأساسية من التطبيق وجرّب مرة أخرى.'
+          : 'Google Sign-In cannot run inside a cloned app, Dual App, or Work Profile. Please open the main installed app and try again.';
+    } else if (e.code == 'sign_in_failed' &&
+        (detail.contains('ApiException: 10') || detail.contains(': 10'))) {
+      msg = ar
+          ? 'إعداد Google Sign-In غير مكتمل لهذا التطبيق (خطأ 10: تأكد من إضافة بصمة SHA-1 واسم الحزمة com.example.road_safety_app في Google Cloud Console).'
+          : 'Google Sign-In is not configured for this build (Error 10: add your SHA-1 fingerprint and package com.example.road_safety_app in Google Cloud Console).';
+    } else if (e.code == 'sign_in_failed') {
+      msg = ar
+          ? 'تعذر تسجيل الدخول بجوجل ($detail).'
+          : 'Google Sign-In failed ($detail).';
+    } else {
+      msg = AppErrorMapper.friendlyMessage(e, isArabic: ar);
+    }
+    AppFeedback.showError(context, msg, duration: const Duration(seconds: 4));
   } catch (e) {
     if (!context.mounted) return;
     AppFeedback.showFromError(context, e, isArabic: ar);

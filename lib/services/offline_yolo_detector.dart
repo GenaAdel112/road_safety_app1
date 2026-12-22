@@ -1,16 +1,28 @@
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:image/image.dart' as img;
 import 'package:onnxruntime/onnxruntime.dart';
 import 'package:road_safety_app/services/deployment_ai_service.dart';
 
+class RawYoloResult {
+  const RawYoloResult({
+    required this.detections,
+    required this.inferenceMs,
+  });
+
+  final List<AiModelDetection> detections;
+  final int inferenceMs;
+}
+
 /// On-device offline YOLO11n detector using `assets/models/last.onnx`.
 ///
-/// Runs image decoding & tensor preprocessing in a background [Isolate],
-/// so any user can detect Potholes & Speed Bumps offline without a server.
+/// Supports both still image files and zero-copy live [CameraImage] streams,
+/// running preprocessing in a background [Isolate] and measuring exact per-frame
+/// inference speed so auto-detect adapts directly to the device's model speed.
 class OfflineYoloDetector {
   OfflineYoloDetector._();
 
@@ -20,11 +32,14 @@ class OfflineYoloDetector {
 
   static OrtSession? _session;
   static bool _initializing = false;
+  static int _lastInferenceMs = 0;
+
+  static int get lastInferenceMs => _lastInferenceMs;
 
   static Future<void> ensureInitialized() async {
     if (_session != null) return;
     while (_initializing) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await Future<void>.delayed(const Duration(milliseconds: 25));
       if (_session != null) return;
     }
     _initializing = true;
@@ -45,38 +60,219 @@ class OfflineYoloDetector {
     String imagePath, {
     double confThreshold = 0.55,
   }) async {
+    final res = await detectFromFileTimed(
+      imagePath,
+      confThreshold: confThreshold,
+    );
+    return res.detections;
+  }
+
+  static Future<RawYoloResult> detectFromFileTimed(
+    String imagePath, {
+    double confThreshold = 0.55,
+  }) async {
+    final sw = Stopwatch()..start();
     await ensureInitialized();
     final session = _session;
-    if (session == null) return const [];
+    if (session == null) {
+      return RawYoloResult(
+        detections: const [],
+        inferenceMs: sw.elapsedMilliseconds,
+      );
+    }
 
     try {
       final bytes = await File(imagePath).readAsBytes();
       final inputFloats = await Isolate.run(() => _preprocessImage(bytes));
-      if (inputFloats == null) return const [];
-
-      final inputOrt = OrtValueTensor.createTensorWithDataList(
-        inputFloats,
-        [1, 3, inputSize, inputSize],
-      );
-      final runOptions = OrtRunOptions();
-      final inputName = session.inputNames.first;
-      final outputs = await session.runAsync(runOptions, {inputName: inputOrt});
-      inputOrt.release();
-      runOptions.release();
-
-      if (outputs == null || outputs.isEmpty) return const [];
-      final firstOut = outputs.first;
-      final rawValue = firstOut?.value;
-      for (final o in outputs) {
-        o?.release();
+      if (inputFloats == null) {
+        return RawYoloResult(
+          detections: const [],
+          inferenceMs: sw.elapsedMilliseconds,
+        );
       }
 
-      if (rawValue is! List) return const [];
-      return _parseYolo11Output(rawValue, confThreshold: confThreshold);
+      final detections = await _runTensor(
+        session,
+        inputFloats,
+        confThreshold: confThreshold,
+      );
+      sw.stop();
+      _lastInferenceMs = sw.elapsedMilliseconds;
+      return RawYoloResult(
+        detections: detections,
+        inferenceMs: _lastInferenceMs,
+      );
     } catch (e) {
       debugPrint('OfflineYoloDetector inference error: $e');
-      return const [];
+      return RawYoloResult(
+        detections: const [],
+        inferenceMs: sw.elapsedMilliseconds,
+      );
     }
+  }
+
+  /// Directly inspects a live [CameraImage] frame without shutter lag or disk I/O.
+  /// Supports Android YUV420 (`yuv420`) and iOS BGRA8888 (`bgra8888`).
+  static Future<RawYoloResult> detectFromCameraImage(
+    CameraImage frame, {
+    double confThreshold = 0.55,
+  }) async {
+    final sw = Stopwatch()..start();
+    await ensureInitialized();
+    final session = _session;
+    if (session == null || frame.planes.isEmpty) {
+      return RawYoloResult(
+        detections: const [],
+        inferenceMs: sw.elapsedMilliseconds,
+      );
+    }
+
+    try {
+      final width = frame.width;
+      final height = frame.height;
+      final formatGroup = frame.format.group;
+      final yBytes = Uint8List.fromList(frame.planes[0].bytes);
+      final yRowStride = frame.planes[0].bytesPerRow;
+
+      Uint8List? uBytes;
+      Uint8List? vBytes;
+      int uvRowStride = 0;
+      int uvPixelStride = 1;
+      if (frame.planes.length >= 3) {
+        uBytes = Uint8List.fromList(frame.planes[1].bytes);
+        vBytes = Uint8List.fromList(frame.planes[2].bytes);
+        uvRowStride = frame.planes[1].bytesPerRow;
+        uvPixelStride = frame.planes[1].bytesPerPixel ?? 1;
+      }
+
+      final inputFloats = await Isolate.run(() {
+        if (formatGroup == ImageFormatGroup.bgra8888) {
+          return _preprocessBgra(yBytes, width, height, yRowStride);
+        }
+        if (uBytes != null && vBytes != null) {
+          return _preprocessYuv420(
+            yBytes,
+            uBytes,
+            vBytes,
+            width,
+            height,
+            yRowStride,
+            uvRowStride,
+            uvPixelStride,
+          );
+        }
+        return _preprocessGrayscale(yBytes, width, height, yRowStride);
+      });
+
+      final detections = await _runTensor(
+        session,
+        inputFloats,
+        confThreshold: confThreshold,
+      );
+      sw.stop();
+      _lastInferenceMs = sw.elapsedMilliseconds;
+      return RawYoloResult(
+        detections: detections,
+        inferenceMs: _lastInferenceMs,
+      );
+    } catch (e) {
+      debugPrint('OfflineYoloDetector stream error: $e');
+      return RawYoloResult(
+        detections: const [],
+        inferenceMs: sw.elapsedMilliseconds,
+      );
+    }
+  }
+
+  /// Encodes a live [CameraImage] to JPEG bytes only when a hazard is confirmed,
+  /// avoiding expensive encoding on every empty frame.
+  static Future<Uint8List?> encodeCameraImageToJpeg(CameraImage frame) async {
+    try {
+      final width = frame.width;
+      final height = frame.height;
+      final formatGroup = frame.format.group;
+      final yBytes = Uint8List.fromList(frame.planes[0].bytes);
+      final yRowStride = frame.planes[0].bytesPerRow;
+      Uint8List? uBytes;
+      Uint8List? vBytes;
+      int uvRowStride = 0;
+      int uvPixelStride = 1;
+      if (frame.planes.length >= 3) {
+        uBytes = Uint8List.fromList(frame.planes[1].bytes);
+        vBytes = Uint8List.fromList(frame.planes[2].bytes);
+        uvRowStride = frame.planes[1].bytesPerRow;
+        uvPixelStride = frame.planes[1].bytesPerPixel ?? 1;
+      }
+
+      return await Isolate.run(() {
+        final image = img.Image(width: width, height: height);
+        if (formatGroup == ImageFormatGroup.bgra8888) {
+          for (int y = 0; y < height; y++) {
+            final rowOffset = y * yRowStride;
+            for (int x = 0; x < width; x++) {
+              final i = rowOffset + x * 4;
+              if (i + 2 < yBytes.length) {
+                image.setPixelRgb(
+                    x, y, yBytes[i + 2], yBytes[i + 1], yBytes[i]);
+              }
+            }
+          }
+        } else if (uBytes != null && vBytes != null) {
+          for (int y = 0; y < height; y++) {
+            final uvRow = (y >> 1) * uvRowStride;
+            final yRow = y * yRowStride;
+            for (int x = 0; x < width; x++) {
+              final yIdx = yRow + x;
+              final uvIdx = uvRow + (x >> 1) * uvPixelStride;
+              if (yIdx >= yBytes.length ||
+                  uvIdx >= uBytes.length ||
+                  uvIdx >= vBytes.length) {
+                continue;
+              }
+              final yp = yBytes[yIdx];
+              final up = uBytes[uvIdx];
+              final vp = vBytes[uvIdx];
+              final r = (yp + (1.370705 * (vp - 128))).round().clamp(0, 255);
+              final g = (yp - (0.337633 * (up - 128)) - (0.698001 * (vp - 128)))
+                  .round()
+                  .clamp(0, 255);
+              final b = (yp + (1.732446 * (up - 128))).round().clamp(0, 255);
+              image.setPixelRgb(x, y, r, g, b);
+            }
+          }
+        } else {
+          return null;
+        }
+        final resized = width > 720 ? img.copyResize(image, width: 720) : image;
+        return Uint8List.fromList(img.encodeJpg(resized, quality: 70));
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<List<AiModelDetection>> _runTensor(
+    OrtSession session,
+    Float32List inputFloats, {
+    required double confThreshold,
+  }) async {
+    final inputOrt = OrtValueTensor.createTensorWithDataList(
+      inputFloats,
+      [1, 3, inputSize, inputSize],
+    );
+    final runOptions = OrtRunOptions();
+    final inputName = session.inputNames.first;
+    final outputs = await session.runAsync(runOptions, {inputName: inputOrt});
+    inputOrt.release();
+    runOptions.release();
+
+    if (outputs == null || outputs.isEmpty) return const [];
+    final rawValue = outputs.first?.value;
+    for (final o in outputs) {
+      o?.release();
+    }
+    if (rawValue is! List) return const [];
+    return _parseYolo11Output(rawValue, confThreshold: confThreshold);
   }
 
   static Float32List? _preprocessImage(Uint8List bytes) {
@@ -98,6 +294,102 @@ class OfflineYoloDetector {
         tensor[idx] = pixel.r / 255.0;
         tensor[planeSize + idx] = pixel.g / 255.0;
         tensor[2 * planeSize + idx] = pixel.b / 255.0;
+      }
+    }
+    return tensor;
+  }
+
+  static Float32List _preprocessBgra(
+    Uint8List bytes,
+    int width,
+    int height,
+    int rowStride,
+  ) {
+    const planeSize = inputSize * inputSize;
+    final tensor = Float32List(3 * planeSize);
+    final scaleX = width / inputSize;
+    final scaleY = height / inputSize;
+
+    for (int y = 0; y < inputSize; y++) {
+      final sy = (y * scaleY).toInt().clamp(0, height - 1);
+      final rowOff = sy * rowStride;
+      for (int x = 0; x < inputSize; x++) {
+        final sx = (x * scaleX).toInt().clamp(0, width - 1);
+        final i = rowOff + sx * 4;
+        final idx = y * inputSize + x;
+        if (i + 2 < bytes.length) {
+          tensor[idx] = bytes[i + 2] / 255.0;
+          tensor[planeSize + idx] = bytes[i + 1] / 255.0;
+          tensor[2 * planeSize + idx] = bytes[i] / 255.0;
+        }
+      }
+    }
+    return tensor;
+  }
+
+  static Float32List _preprocessYuv420(
+    Uint8List yBytes,
+    Uint8List uBytes,
+    Uint8List vBytes,
+    int width,
+    int height,
+    int yRowStride,
+    int uvRowStride,
+    int uvPixelStride,
+  ) {
+    const planeSize = inputSize * inputSize;
+    final tensor = Float32List(3 * planeSize);
+    final scaleX = width / inputSize;
+    final scaleY = height / inputSize;
+
+    for (int y = 0; y < inputSize; y++) {
+      final sy = (y * scaleY).toInt().clamp(0, height - 1);
+      final yRow = sy * yRowStride;
+      final uvRow = (sy >> 1) * uvRowStride;
+      for (int x = 0; x < inputSize; x++) {
+        final sx = (x * scaleX).toInt().clamp(0, width - 1);
+        final yIdx = yRow + sx;
+        final uvIdx = uvRow + (sx >> 1) * uvPixelStride;
+        final idx = y * inputSize + x;
+        if (yIdx >= yBytes.length ||
+            uvIdx >= uBytes.length ||
+            uvIdx >= vBytes.length) {
+          continue;
+        }
+        final yp = yBytes[yIdx];
+        final up = uBytes[uvIdx] - 128;
+        final vp = vBytes[uvIdx] - 128;
+        tensor[idx] = ((yp + 1.370705 * vp) / 255.0).clamp(0.0, 1.0);
+        tensor[planeSize + idx] =
+            ((yp - 0.337633 * up - 0.698001 * vp) / 255.0).clamp(0.0, 1.0);
+        tensor[2 * planeSize + idx] =
+            ((yp + 1.732446 * up) / 255.0).clamp(0.0, 1.0);
+      }
+    }
+    return tensor;
+  }
+
+  static Float32List _preprocessGrayscale(
+    Uint8List yBytes,
+    int width,
+    int height,
+    int yRowStride,
+  ) {
+    const planeSize = inputSize * inputSize;
+    final tensor = Float32List(3 * planeSize);
+    final scaleX = width / inputSize;
+    final scaleY = height / inputSize;
+    for (int y = 0; y < inputSize; y++) {
+      final sy = (y * scaleY).toInt().clamp(0, height - 1);
+      final yRow = sy * yRowStride;
+      for (int x = 0; x < inputSize; x++) {
+        final sx = (x * scaleX).toInt().clamp(0, width - 1);
+        final yIdx = yRow + sx;
+        final v = yIdx < yBytes.length ? yBytes[yIdx] / 255.0 : 0.0;
+        final idx = y * inputSize + x;
+        tensor[idx] = v;
+        tensor[planeSize + idx] = v;
+        tensor[2 * planeSize + idx] = v;
       }
     }
     return tensor;

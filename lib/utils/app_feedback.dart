@@ -59,7 +59,9 @@ class AppErrorMapper {
             : 'The server encountered a temporary issue. Please try again shortly.';
       }
       return _localizeKnownServerMessage(
-        msg.isEmpty ? (isArabic ? 'تعذر إتمام الطلب.' : 'Could not complete request.') : msg,
+        msg.isEmpty
+            ? (isArabic ? 'تعذر إتمام الطلب.' : 'Could not complete request.')
+            : msg,
         isArabic: isArabic,
       );
     }
@@ -85,17 +87,24 @@ class AppErrorMapper {
     if (error is PlatformException) {
       return error.message?.trim().isNotEmpty == true
           ? error.message!.trim()
-          : (isArabic ? 'تعذر إكمال العملية على الجهاز.' : 'Could not complete device action.');
+          : (isArabic
+              ? 'تعذر إكمال العملية على الجهاز.'
+              : 'Could not complete device action.');
     }
 
     final raw = error.toString().replaceFirst('Exception: ', '').trim();
     if (raw.isEmpty || raw.startsWith('Instance of')) {
-      return isArabic ? 'حدث خطأ غير متوقع. حاول مرة أخرى.' : 'Something went wrong. Please try again.';
+      return isArabic
+          ? 'حدث خطأ غير متوقع. حاول مرة أخرى.'
+          : 'Something went wrong. Please try again.';
     }
     return raw;
   }
 
-  static String _localizeKnownServerMessage(String msg, {required bool isArabic}) {
+  static String _localizeKnownServerMessage(
+    String msg, {
+    required bool isArabic,
+  }) {
     if (!isArabic) return msg;
     final lower = msg.toLowerCase();
     if (lower.contains('not registered')) {
@@ -107,7 +116,8 @@ class AppErrorMapper {
     if (lower.contains('email already exists')) {
       return 'هذا البريد الإلكتروني مستخدم بالفعل لحساب آخر.';
     }
-    if (lower.contains('phonenumber already exists') || lower.contains('phone')) {
+    if (lower.contains('phonenumber already exists') ||
+        lower.contains('phone')) {
       return 'رقم الهاتف مسجل بالفعل لحساب آخر.';
     }
     if (lower.contains('too many failed attempts')) {
@@ -123,15 +133,20 @@ class AppErrorMapper {
   }
 }
 
-/// Unified floating toast/banner feedback used across all RoadSafety screens.
+/// Unified floating **top** banner notification used across all RoadSafety
+/// screens so alerts slide down smoothly from the top (never hidden by keyboard)
+/// and auto-dismiss after a short, comfortable duration.
 class AppFeedback {
   const AppFeedback._();
+
+  static OverlayEntry? _activeEntry;
+  static Timer? _dismissTimer;
 
   static void showError(
     BuildContext context,
     String message, {
     String? title,
-    Duration duration = const Duration(seconds: 4),
+    Duration duration = const Duration(milliseconds: 2800),
   }) {
     _show(
       context,
@@ -160,7 +175,7 @@ class AppFeedback {
     BuildContext context,
     String message, {
     String? title,
-    Duration duration = const Duration(seconds: 3),
+    Duration duration = const Duration(milliseconds: 2400),
   }) {
     _show(
       context,
@@ -176,7 +191,7 @@ class AppFeedback {
     BuildContext context,
     String message, {
     String? title,
-    Duration duration = const Duration(seconds: 4),
+    Duration duration = const Duration(milliseconds: 2800),
   }) {
     _show(
       context,
@@ -192,7 +207,7 @@ class AppFeedback {
     BuildContext context,
     String message, {
     String? title,
-    Duration duration = const Duration(seconds: 3),
+    Duration duration = const Duration(milliseconds: 2400),
   }) {
     _show(
       context,
@@ -204,6 +219,15 @@ class AppFeedback {
     );
   }
 
+  static void dismiss() {
+    _dismissTimer?.cancel();
+    _dismissTimer = null;
+    try {
+      _activeEntry?.remove();
+    } catch (_) {}
+    _activeEntry = null;
+  }
+
   static void _show(
     BuildContext context, {
     required String message,
@@ -213,62 +237,183 @@ class AppFeedback {
     required Duration duration,
   }) {
     if (!context.mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          elevation: 6,
-          margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-          backgroundColor: backgroundColor,
-          duration: duration,
-          content: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                width: 32,
-                height: 32,
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+
+    dismiss();
+
+    late final OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (overlayContext) => _FloatingTopBanner(
+        message: message,
+        title: title,
+        backgroundColor: backgroundColor,
+        icon: icon,
+        duration: duration,
+        onDismissed: () {
+          if (_activeEntry == entry) {
+            dismiss();
+          } else {
+            try {
+              entry.remove();
+            } catch (_) {}
+          }
+        },
+      ),
+    );
+
+    _activeEntry = entry;
+    overlay.insert(entry);
+  }
+}
+
+class _FloatingTopBanner extends StatefulWidget {
+  const _FloatingTopBanner({
+    required this.message,
+    required this.backgroundColor,
+    required this.icon,
+    required this.duration,
+    required this.onDismissed,
+    this.title,
+  });
+
+  final String message;
+  final String? title;
+  final Color backgroundColor;
+  final IconData icon;
+  final Duration duration;
+  final VoidCallback onDismissed;
+
+  @override
+  State<_FloatingTopBanner> createState() => _FloatingTopBannerState();
+}
+
+class _FloatingTopBannerState extends State<_FloatingTopBanner>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<Offset> _slide;
+  late final Animation<double> _fade;
+  Timer? _timer;
+  bool _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+      reverseDuration: const Duration(milliseconds: 220),
+    );
+    _slide = Tween<Offset>(
+      begin: const Offset(0, -1.2),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic));
+    _fade = CurvedAnimation(parent: _controller, curve: Curves.easeOut);
+    _controller.forward();
+
+    _timer = Timer(widget.duration, _close);
+  }
+
+  Future<void> _close() async {
+    if (_closing || !mounted) return;
+    _closing = true;
+    _timer?.cancel();
+    try {
+      await _controller.reverse();
+    } catch (_) {}
+    if (mounted) widget.onDismissed();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final topPad = MediaQuery.paddingOf(context).top;
+    return Positioned(
+      top: topPad + 10,
+      left: 14,
+      right: 14,
+      child: Material(
+        color: Colors.transparent,
+        child: SlideTransition(
+          position: _slide,
+          child: FadeTransition(
+            opacity: _fade,
+            child: GestureDetector(
+              onTap: _close,
+              onVerticalDragUpdate: (d) {
+                if (d.primaryDelta != null && d.primaryDelta! < -4) {
+                  _close();
+                }
+              },
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.18),
-                  shape: BoxShape.circle,
+                  color: widget.backgroundColor,
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x3D000000),
+                      blurRadius: 14,
+                      offset: Offset(0, 6),
+                    ),
+                  ],
                 ),
-                child: Icon(icon, color: Colors.white, size: 19),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: Row(
                   children: [
-                    if (title != null && title.isNotEmpty) ...[
-                      Text(
-                        title,
-                        style: AppTextStyles.bodySmall.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                        ),
+                    Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.2),
+                        shape: BoxShape.circle,
                       ),
-                      const SizedBox(height: 2),
-                    ],
-                    Text(
-                      message,
-                      style: AppTextStyles.bodySmall.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w500,
+                      child: Icon(widget.icon, color: Colors.white, size: 19),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (widget.title != null &&
+                              widget.title!.isNotEmpty) ...[
+                            Text(
+                              widget.title!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTextStyles.bodySmall.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                          ],
+                          Text(
+                            widget.message,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyles.bodySmall.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
               ),
-            ],
+            ),
           ),
         ),
-      );
+      ),
+    );
   }
 }
