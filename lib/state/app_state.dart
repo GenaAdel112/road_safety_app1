@@ -347,6 +347,9 @@ class AppState extends ChangeNotifier {
 
   Future<void> socialLoginAsync({
     required String provider,
+    String? email,
+    String? fullName,
+    String? providerId,
     String? idToken,
     String? accessToken,
   }) async {
@@ -356,6 +359,9 @@ class AppState extends ChangeNotifier {
     }
     _user = await api.socialLogin(
       provider: provider,
+      email: email,
+      fullName: fullName,
+      providerId: providerId,
       idToken: idToken,
       accessToken: accessToken,
     );

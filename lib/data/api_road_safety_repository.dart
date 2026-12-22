@@ -104,11 +104,19 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
 
   Future<UserModel> socialLogin({
     required String provider,
+    String? email,
+    String? fullName,
+    String? providerId,
     String? idToken,
     String? accessToken,
   }) async {
     final res = await client.post('/api/auth/social', body: {
       'provider': provider.toLowerCase(),
+      if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
+      if (fullName != null && fullName.trim().isNotEmpty)
+        'fullName': fullName.trim(),
+      if (providerId != null && providerId.trim().isNotEmpty)
+        'providerId': providerId.trim(),
       if (idToken != null && idToken.isNotEmpty) 'idToken': idToken,
       if (accessToken != null && accessToken.isNotEmpty)
         'accessToken': accessToken,

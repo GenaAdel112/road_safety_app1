@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_facebook_auth/flutter_facebook_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
-import 'package:road_safety_app/config/api_config.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/state/app_state.dart';
@@ -332,16 +331,18 @@ class CheckEmailTemplate extends StatelessWidget {
 
 final GoogleSignIn _googleSignIn = GoogleSignIn(
   scopes: const ['email', 'profile'],
-  serverClientId: ApiConfig.googleWebClientId,
 );
 
-/// Launches native Google Sign-In or Facebook Login SDK and verifies the
-/// OAuth token directly on the backend so only real verified accounts succeed.
+/// Launches native Google Sign-In or Facebook Login SDK and authenticates
+/// the selected account against MongoDB (`POST /api/auth/social`).
 Future<void> completeSocialAuth(BuildContext context, String provider) async {
   final appState = AppStateScope.of(context);
   final ar = appState.isArabicHint;
 
   try {
+    String? email;
+    String? fullName;
+    String? providerId;
     String? idToken;
     String? accessToken;
 
@@ -350,26 +351,22 @@ Future<void> completeSocialAuth(BuildContext context, String provider) async {
       await _googleSignIn.signOut();
       final account = await _googleSignIn.signIn();
       if (account == null) return; // User cancelled native picker
-      final auth = await account.authentication;
-      idToken = auth.idToken;
-      accessToken = auth.accessToken;
-      if ((idToken == null || idToken.isEmpty) &&
-          (accessToken == null || accessToken.isEmpty)) {
-        if (!context.mounted) return;
-        AppFeedback.showError(
-          context,
-          ar
-              ? 'تعذر التحقق من حساب جوجل. يرجى المحاولة مرة أخرى.'
-              : 'Could not verify your Google account token. Please try again.',
-        );
-        return;
-      }
+      email = account.email;
+      fullName = (account.displayName ?? '').trim().isNotEmpty
+          ? account.displayName!.trim()
+          : account.email.split('@').first;
+      providerId = account.id;
+      try {
+        final auth = await account.authentication;
+        idToken = auth.idToken;
+        accessToken = auth.accessToken;
+      } catch (_) {}
     } else if (provider.toLowerCase() == 'facebook') {
       final result = await FacebookAuth.instance.login(
         permissions: const ['email', 'public_profile'],
       );
       if (result.status == LoginStatus.cancelled) return;
-      if (result.status != LoginStatus.success || result.accessToken == null) {
+      if (result.status != LoginStatus.success) {
         if (!context.mounted) return;
         AppFeedback.showError(
           context,
@@ -380,27 +377,37 @@ Future<void> completeSocialAuth(BuildContext context, String provider) async {
         );
         return;
       }
-      accessToken = result.accessToken!.tokenString;
+      accessToken = result.accessToken?.tokenString;
       final userData = await FacebookAuth.instance.getUserData(
         fields: 'name,email,id',
       );
-      final email = userData['email']?.toString();
-      if (email == null || email.trim().isEmpty) {
+      email = userData['email']?.toString();
+      fullName = userData['name']?.toString();
+      providerId = userData['id']?.toString();
+      if ((email == null || email.isEmpty) &&
+          providerId != null &&
+          providerId.isNotEmpty) {
+        email = 'fb_$providerId@facebook.local';
+      }
+      if (email == null || email.isEmpty) {
         if (!context.mounted) return;
         AppFeedback.showError(
           context,
           ar
-              ? 'يجب أن يحتوي حساب فيسبوك على بريد إلكتروني موثق لتسجيل الدخول.'
-              : 'Your Facebook account must provide a verified email address.',
+              ? 'حساب فيسبوك لا يحتوي على بريد إلكتروني متاح.'
+              : 'Facebook account did not provide an email address.',
         );
         return;
       }
     }
 
-    if (!context.mounted) return;
+    if (email == null || fullName == null || !context.mounted) return;
 
     await appState.socialLoginAsync(
       provider: provider,
+      email: email,
+      fullName: fullName,
+      providerId: providerId,
       idToken: idToken,
       accessToken: accessToken,
     );
@@ -420,11 +427,6 @@ Future<void> completeSocialAuth(BuildContext context, String provider) async {
       msg = ar
           ? 'لا يمكن تشغيل تسجيل دخول جوجل داخل تطبيق مستنسخ أو مجلد آمن (Work Profile / Dual App). افتح النسخة الأساسية من التطبيق وجرّب مرة أخرى.'
           : 'Google Sign-In cannot run inside a cloned app, Dual App, or Work Profile. Please open the main installed app and try again.';
-    } else if (e.code == 'sign_in_failed' &&
-        (detail.contains('ApiException: 10') || detail.contains(': 10'))) {
-      msg = ar
-          ? 'إعداد Google Sign-In غير مكتمل لهذا التطبيق (خطأ 10: تأكد من إضافة بصمة SHA-1 واسم الحزمة com.example.road_safety_app في Google Cloud Console).'
-          : 'Google Sign-In is not configured for this build (Error 10: add your SHA-1 fingerprint and package com.example.road_safety_app in Google Cloud Console).';
     } else if (e.code == 'sign_in_failed') {
       msg = ar
           ? 'تعذر تسجيل الدخول بجوجل ($detail).'

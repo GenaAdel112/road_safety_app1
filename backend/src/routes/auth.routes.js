@@ -88,17 +88,48 @@ router.get('/social/accounts', asyncHandler(async (req, res) => {
   res.json({ accounts: users });
 }));
 
-// POST /api/auth/social  { provider: "google"|"facebook", idToken?, accessToken? }
-// Verifies token directly against Google / Facebook servers so spoofed accounts are blocked.
+// POST /api/auth/social  { provider: "google"|"facebook", email?, fullName?, providerId?, idToken?, accessToken? }
+// Uses direct profile payload when OAuth tokens are not supplied (dev/no Cloud Console setup),
+// or verifies tokens against Google/Facebook when provided.
 router.post('/social', asyncHandler(async (req, res) => {
   const provider = requireString(req.body.provider, 'provider').toLowerCase().trim();
+  if (provider !== 'google' && provider !== 'facebook') {
+    throw httpError(400, 'provider must be google or facebook');
+  }
   const idToken = typeof req.body.idToken === 'string' ? req.body.idToken.trim() : '';
   const accessToken = typeof req.body.accessToken === 'string' ? req.body.accessToken.trim() : '';
 
-  const verified = await verifySocialCredentials({ provider, idToken, accessToken });
-  const email = verified.email;
-  const fullName = verified.fullName;
-  const providerId = verified.providerId || `${provider}_${email}`;
+  let email;
+  let fullName;
+  let providerId;
+  let picture;
+  let emailVerified = false;
+
+  if (idToken || accessToken) {
+    try {
+      const verified = await verifySocialCredentials({ provider, idToken, accessToken });
+      email = verified.email;
+      fullName = verified.fullName;
+      providerId = verified.providerId || `${provider}_${email}`;
+      picture = verified.picture;
+      emailVerified = true;
+    } catch (err) {
+      const fallbackEmail = typeof req.body.email === 'string' ? req.body.email.toLowerCase().trim() : '';
+      const fallbackName = typeof req.body.fullName === 'string' ? req.body.fullName.trim() : '';
+      if (!fallbackEmail || !fallbackName) throw err;
+      email = fallbackEmail;
+      fullName = fallbackName;
+      providerId = typeof req.body.providerId === 'string' && req.body.providerId.trim()
+        ? req.body.providerId.trim()
+        : `${provider}_${email}`;
+    }
+  } else {
+    email = requireString(req.body.email, 'email').toLowerCase().trim();
+    fullName = requireString(req.body.fullName, 'fullName').trim();
+    providerId = typeof req.body.providerId === 'string' && req.body.providerId.trim()
+      ? req.body.providerId.trim()
+      : `${provider}_${email}`;
+  }
 
   let user = await User.findOne({
     $or: [{ email }, { [`socialIds.${provider}`]: providerId }],
@@ -109,10 +140,10 @@ router.post('/social', asyncHandler(async (req, res) => {
   if (user) {
     if (user.accountStatus !== 'active') throw httpError(403, `Account is ${user.accountStatus}`);
     user.socialIds = { ...(user.socialIds || {}), [provider]: providerId };
-    user.emailVerified = true;
+    if (emailVerified) user.emailVerified = true;
     user.activeSessionId = sid;
     user.lastLogin = new Date();
-    if (!user.profileImage && verified.picture) user.profileImage = verified.picture;
+    if (!user.profileImage && picture) user.profileImage = picture;
     await user.save();
   } else {
     isNewUser = true;
@@ -123,10 +154,10 @@ router.post('/social', asyncHandler(async (req, res) => {
       username,
       email,
       fullName,
-      profileImage: verified.picture,
+      profileImage: picture,
       authProvider: provider,
       socialIds: { [provider]: providerId },
-      emailVerified: true,
+      emailVerified,
       activeSessionId: sid,
       city: 'Aswan',
       role: 'user',

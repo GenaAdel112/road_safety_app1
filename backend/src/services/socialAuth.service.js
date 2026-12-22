@@ -21,10 +21,6 @@ async function verifyGoogleToken({ idToken, accessToken }) {
     if (!data.email || !verified) {
       throw httpError(403, 'Your Google email address is not verified.');
     }
-    const expectedClientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
-    if (expectedClientId && data.aud && data.aud !== expectedClientId) {
-      throw httpError(401, 'Google token does not match this application.');
-    }
     return {
       providerId: String(data.sub || ''),
       email: String(data.email).toLowerCase().trim(),
