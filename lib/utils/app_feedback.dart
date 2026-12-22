@@ -47,6 +47,12 @@ class AppErrorMapper {
       if (error.statusCode == 429) {
         return _localizeKnownServerMessage(msg, isArabic: isArabic);
       }
+      if (error.code == 'EMAIL_NOT_CONFIGURED' ||
+          error.code == 'EMAIL_SEND_FAILED') {
+        return isArabic
+            ? 'تعذر إرسال رمز التحقق عبر البريد الإلكتروني حاليًا. تأكد من إعدادات البريد على السيرفر.'
+            : msg;
+      }
       if (error.statusCode >= 500) {
         return isArabic
             ? 'حدث خطأ مؤقت في الخادم. يرجى المحاولة بعد قليل.'

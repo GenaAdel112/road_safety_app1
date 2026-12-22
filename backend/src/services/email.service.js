@@ -1,4 +1,5 @@
 const tls = require('tls');
+const { httpError } = require('../utils/http');
 
 function readSmtpResponse(socket) {
   return new Promise((resolve, reject) => {
@@ -50,18 +51,23 @@ async function sendMail({ to, subject, text, html }) {
   const pass = (process.env.SMTP_PASS || process.env.EMAIL_PASS || '').replace(/\s+/g, '').trim();
 
   if (!user || !pass) {
-    throw new Error('Email service is not configured (missing EMAIL_USER / EMAIL_PASS)');
+    throw httpError(
+      503,
+      'Email OTP service is not configured on the server (missing EMAIL_USER or EMAIL_PASS in Vercel env vars).',
+      { code: 'EMAIL_NOT_CONFIGURED' }
+    );
   }
 
-  const socket = await new Promise((resolve, reject) => {
-    const s = tls.connect({ host, port, servername: host, rejectUnauthorized: true }, () => resolve(s));
-    s.setTimeout(12000, () => {
-      s.destroy(new Error('SMTP connection timed out'));
-    });
-    s.once('error', reject);
-  });
-
+  let socket;
   try {
+    socket = await new Promise((resolve, reject) => {
+      const s = tls.connect({ host, port, servername: host, rejectUnauthorized: true }, () => resolve(s));
+      s.setTimeout(12000, () => {
+        s.destroy(new Error('SMTP connection timed out'));
+      });
+      s.once('error', reject);
+    });
+
     await sendCmd(socket, null, [220]);
     await sendCmd(socket, 'EHLO roadsafety.app', [250]);
     await sendCmd(socket, 'AUTH LOGIN', [334]);
@@ -97,8 +103,19 @@ async function sendMail({ to, subject, text, html }) {
 
     await sendCmd(socket, payload, [250]);
     await sendCmd(socket, 'QUIT', [221]).catch(() => {});
+  } catch (err) {
+    console.error('sendMail SMTP error:', err && err.message ? err.message : err);
+    if (err && err.status) throw err;
+    const rawMsg = String((err && err.message) || 'Unknown SMTP error');
+    const codeMatch = rawMsg.match(/SMTP error \((\d{3})\)/);
+    const reason = codeMatch ? `SMTP ${codeMatch[1]}` : (rawMsg.includes('timed out') ? 'timeout' : 'connection error');
+    throw httpError(
+      502,
+      `Could not send verification email (${reason}). Please verify EMAIL_USER/EMAIL_PASS on Vercel.`,
+      { code: 'EMAIL_SEND_FAILED' }
+    );
   } finally {
-    socket.destroy();
+    if (socket) socket.destroy();
   }
 }
 
