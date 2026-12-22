@@ -16,6 +16,7 @@ import 'package:road_safety_app/utils/media_picker_helper.dart';
 import 'package:road_safety_app/widgets/app_asset_image.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
 import 'package:road_safety_app/widgets/community_post_card.dart';
+import 'package:road_safety_app/widgets/map_filter_bar.dart';
 
 class CommunityScreen extends StatefulWidget {
   const CommunityScreen({super.key});
@@ -25,15 +26,6 @@ class CommunityScreen extends StatefulWidget {
 }
 
 class _CommunityScreenState extends State<CommunityScreen> {
-  static const List<String> _filterKeys = [
-    'near_me',
-    'all',
-    'potholes',
-    'speed_bumps',
-    'approved',
-    'pending',
-  ];
-
   final _searchController = TextEditingController();
   final Map<String, GlobalKey> _postKeys = <String, GlobalKey>{};
   String _selectedFilterKey = 'near_me';
@@ -64,18 +56,6 @@ class _CommunityScreenState extends State<CommunityScreen> {
   void dispose() {
     _searchController.dispose();
     super.dispose();
-  }
-
-  String _filterLabel(String key, bool ar) {
-    return switch (key) {
-      'near_me' => AppStrings.byBool(ar, 'Near me', 'بالقرب مني'),
-      'all' => AppStrings.byBool(ar, 'All', 'الكل'),
-      'potholes' => AppStrings.byBool(ar, 'Potholes', 'حفر'),
-      'speed_bumps' => AppStrings.byBool(ar, 'Speed bumps', 'مطبات صناعية'),
-      'approved' => AppStrings.byBool(ar, 'Approved', 'معتمدة'),
-      'pending' => AppStrings.byBool(ar, 'Pending approve', 'بانتظار الموافقة'),
-      _ => AppStrings.byBool(ar, 'All', 'الكل'),
-    };
   }
 
   bool _isNearMe(CommunityPostModel post, String userCity) {
@@ -286,24 +266,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                SizedBox(
-                  height: 34,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: _filterKeys.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 8),
-                    itemBuilder: (context, index) {
-                      final key = _filterKeys[index];
-                      return AppFilterChip(
-                        label: _filterLabel(key, ar),
-                        isSelected: _selectedFilterKey == key,
-                        onTap: () => setState(() {
-                          _selectedFilterKey = key;
-                          _highlightedPostId = null;
-                        }),
-                      );
-                    },
-                  ),
+                MapFilterBar(
+                  selectedKey: _selectedFilterKey,
+                  padding: EdgeInsets.zero,
+                  onSelected: (key) => setState(() {
+                    _selectedFilterKey = key;
+                    _highlightedPostId = null;
+                  }),
                 ),
               ],
             ),

@@ -6,7 +6,7 @@ const C = require('../config/constants');
 const { notifyUsers } = require('../services/notification.service');
 
 const visibleTo = (user) => ({
-  $or: [{ status: { $ne: 'rejected' }, visibility: 'public' }, { user: user._id }],
+  $or: [{ visibility: 'public', status: { $in: ['approved', 'pending'] } }, { user: user._id }],
 });
 
 // POST /api/posts   (AI-model or pendingApproval posts start as "pending"; regular posts go live)

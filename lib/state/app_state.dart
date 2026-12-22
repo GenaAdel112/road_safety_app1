@@ -63,6 +63,16 @@ class AppState extends ChangeNotifier {
   DateTime? _lastHazardsFetchAt;
   DateTime? _lastDashboardFetchAt;
 
+  // Coalesce concurrent requests so rapid tab switches never duplicate API calls.
+  Future<void>? _inFlightFeed;
+  Future<void>? _inFlightHazards;
+  Future<void>? _inFlightNotifications;
+  Future<void>? _inFlightDashboard;
+
+  /// Lightweight notifier that fires ONLY when theme or language changes,
+  /// preventing the entire MaterialApp tree from rebuilding on every update.
+  final ValueNotifier<int> appShellConfigRevision = ValueNotifier<int>(0);
+
   // Settings toggles matching Settings screen
   bool nearbyHazardAlerts = true;
   bool visionDetection = true;
@@ -116,6 +126,7 @@ class AppState extends ChangeNotifier {
 
     _isDarkMode = data['isDarkMode'] == true;
     _isArabicHint = data['isArabicHint'] == true;
+    appShellConfigRevision.value++;
     _keepLoggedIn = data['keepLoggedIn'] != false;
     _savedLoginIdentifier = (data['lastLoginIdentifier'] ?? '').toString();
     _savedLoginPassword = (data['lastLoginPassword'] ?? '').toString();
@@ -267,12 +278,14 @@ class AppState extends ChangeNotifier {
 
   void toggleThemeMode() {
     _isDarkMode = !_isDarkMode;
+    appShellConfigRevision.value++;
     unawaited(LocalStorageService.setValues({'isDarkMode': _isDarkMode}));
     notifyListeners();
   }
 
   void toggleLanguageHint() {
     _isArabicHint = !_isArabicHint;
+    appShellConfigRevision.value++;
     unawaited(LocalStorageService.setValues({'isArabicHint': _isArabicHint}));
     notifyListeners();
   }
@@ -1199,49 +1212,65 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> refreshCommunityFeed({bool force = false}) async {
+  Future<void> refreshCommunityFeed({bool force = false}) {
     final api = _api;
-    if (api == null || !api.client.hasToken) return;
+    if (api == null || !api.client.hasToken) return Future.value();
     if (!force &&
         _lastFeedFetchAt != null &&
         DateTime.now().difference(_lastFeedFetchAt!) <
             const Duration(seconds: 10) &&
         _posts.isNotEmpty) {
-      return;
+      return Future.value();
     }
-    try {
-      _posts = await api.fetchPosts();
-      _lastFeedFetchAt = DateTime.now();
-      _lastSyncError = null;
-      notifyListeners();
-    } catch (e) {
-      _lastSyncError =
-          AppErrorMapper.friendlyMessage(e, isArabic: _isArabicHint);
-      debugPrint('refreshCommunityFeed failed: $e');
-    }
+    final active = _inFlightFeed;
+    if (active != null) return active;
+    final task = () async {
+      try {
+        _posts = await api.fetchPosts();
+        _lastFeedFetchAt = DateTime.now();
+        _lastSyncError = null;
+        notifyListeners();
+      } catch (e) {
+        _lastSyncError =
+            AppErrorMapper.friendlyMessage(e, isArabic: _isArabicHint);
+        debugPrint('refreshCommunityFeed failed: $e');
+      } finally {
+        _inFlightFeed = null;
+      }
+    }();
+    _inFlightFeed = task;
+    return task;
   }
 
-  Future<void> refreshHazards({double? lat, double? lng, bool force = false}) async {
+  Future<void> refreshHazards({double? lat, double? lng, bool force = false}) {
     final api = _api;
-    if (api == null || !api.client.hasToken) return;
+    if (api == null || !api.client.hasToken) return Future.value();
     if (!force &&
         _lastHazardsFetchAt != null &&
         DateTime.now().difference(_lastHazardsFetchAt!) <
             const Duration(seconds: 10) &&
         _hazards.isNotEmpty) {
-      return;
+      return Future.value();
     }
-    try {
-      final fetched = await api.fetchHazards();
-      _hazards = fetched;
-      _lastHazardsFetchAt = DateTime.now();
-      _lastSyncError = null;
-      notifyListeners();
-    } catch (e) {
-      _lastSyncError =
-          AppErrorMapper.friendlyMessage(e, isArabic: _isArabicHint);
-      debugPrint('refreshHazards failed: $e');
-    }
+    final active = _inFlightHazards;
+    if (active != null) return active;
+    final task = () async {
+      try {
+        final fetched = await api.fetchHazards();
+        _hazards = fetched;
+        _lastHazardsFetchAt = DateTime.now();
+        _lastSyncError = null;
+        notifyListeners();
+      } catch (e) {
+        _lastSyncError =
+            AppErrorMapper.friendlyMessage(e, isArabic: _isArabicHint);
+        debugPrint('refreshHazards failed: $e');
+      } finally {
+        _inFlightHazards = null;
+      }
+    }();
+    _inFlightHazards = task;
+    return task;
   }
 
   Future<void> refreshFavorites() async {
@@ -1264,35 +1293,53 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> refreshNotifications() async {
+  Future<void> refreshNotifications() {
     final api = _api;
-    if (api == null || !api.client.hasToken) return;
-    try {
-      _notifications = await api.fetchNotifications();
-      notifyListeners();
-    } catch (e) {
-      debugPrint('refreshNotifications failed: $e');
-    }
+    if (api == null || !api.client.hasToken) return Future.value();
+    final active = _inFlightNotifications;
+    if (active != null) return active;
+    final task = () async {
+      try {
+        _notifications = await api.fetchNotifications();
+        notifyListeners();
+      } catch (e) {
+        debugPrint('refreshNotifications failed: $e');
+      } finally {
+        _inFlightNotifications = null;
+      }
+    }();
+    _inFlightNotifications = task;
+    return task;
   }
 
-  Future<void> refreshDashboardData({bool force = false}) async {
+  Future<void> refreshDashboardData({bool force = false}) {
     final api = _api;
-    if (api == null || !api.client.hasToken) return;
+    if (api == null || !api.client.hasToken) return Future.value();
     if (!force &&
         _lastDashboardFetchAt != null &&
         DateTime.now().difference(_lastDashboardFetchAt!) <
             const Duration(seconds: 10) &&
         _recentDetections.isNotEmpty) {
-      return;
+      return Future.value();
     }
+    final active = _inFlightDashboard;
+    if (active != null) return active;
     _lastDashboardFetchAt = DateTime.now();
-    await Future.wait([
-      refreshDashboardStats().catchError((_) {}),
-      api.fetchRecentDetections().then((list) {
-        _recentDetections = list;
-        notifyListeners();
-      }).catchError((_) {}),
-    ]);
+    final task = () async {
+      try {
+        await Future.wait([
+          refreshDashboardStats().catchError((_) {}),
+          api.fetchRecentDetections().then((list) {
+            _recentDetections = list;
+            notifyListeners();
+          }).catchError((_) {}),
+        ]);
+      } finally {
+        _inFlightDashboard = null;
+      }
+    }();
+    _inFlightDashboard = task;
+    return task;
   }
 
   // ---------------- Background MongoDB sync helpers ----------------
@@ -1414,6 +1461,12 @@ class AppState extends ChangeNotifier {
     unawaited(task().catchError((Object e) {
       debugPrint('RoadSafety API sync skipped: $e');
     }));
+  }
+
+  @override
+  void dispose() {
+    appShellConfigRevision.dispose();
+    super.dispose();
   }
 
   bool _isMongoId(String id) => RegExp(r'^[a-fA-F0-9]{24}$').hasMatch(id);

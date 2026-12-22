@@ -16,6 +16,7 @@ import 'package:road_safety_app/utils/app_feedback.dart';
 import 'package:road_safety_app/utils/media_picker_helper.dart';
 import 'package:road_safety_app/widgets/app_asset_image.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
+import 'package:road_safety_app/widgets/camera_preview_surface.dart';
 
 /// Live AI Vision Detection sheet opened from Dashboard "Vision detection".
 /// Streams live camera frames directly to YOLO11n at the device's measured
@@ -69,6 +70,7 @@ class _VisionScannerSheetState extends State<VisionScannerSheet> {
     final controller = _cameraController;
     _cameraController = null;
     unawaited(_disposeCameraSafely(controller));
+    OfflineYoloDetector.releaseModel();
     HazardAlertSound.stop();
     super.dispose();
   }
@@ -529,45 +531,6 @@ class _VisionScannerSheetState extends State<VisionScannerSheet> {
     } catch (_) {}
   }
 
-  Widget _buildCameraPreview(CameraController controller) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final size = constraints.biggest;
-        if (!size.isFinite || size.width <= 0 || size.height <= 0) {
-          return const SizedBox.shrink();
-        }
-        final rawAspect = controller.value.aspectRatio;
-        final isLandscape =
-            MediaQuery.orientationOf(context) == Orientation.landscape;
-        final safeAspect =
-            (rawAspect.isFinite && rawAspect > 0) ? rawAspect : (4 / 3);
-        final previewAspect = isLandscape ? safeAspect : (1 / safeAspect);
-        final boxAspect = size.width / size.height;
-
-        final double childWidth;
-        final double childHeight;
-        if (boxAspect > previewAspect) {
-          childWidth = size.width;
-          childHeight = size.width / previewAspect;
-        } else {
-          childHeight = size.height;
-          childWidth = size.height * previewAspect;
-        }
-
-        return ClipRect(
-          child: OverflowBox(
-            alignment: Alignment.center,
-            minWidth: childWidth,
-            maxWidth: childWidth,
-            minHeight: childHeight,
-            maxHeight: childHeight,
-            child: CameraPreview(controller),
-          ),
-        );
-      },
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
@@ -657,76 +620,14 @@ class _VisionScannerSheetState extends State<VisionScannerSheet> {
                       assetPath: _previewImagePath!,
                       fit: BoxFit.cover,
                     )
-                  else if (_cameraController != null &&
-                      _cameraController!.value.isInitialized)
-                    _buildCameraPreview(_cameraController!)
                   else
-                    Container(
-                      color: Colors.black,
-                      padding: const EdgeInsets.all(20),
-                      alignment: Alignment.center,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (_isInitializing)
-                            const CircularProgressIndicator(
-                              color: AppColors.primary,
-                            )
-                          else
-                            const Icon(
-                              Icons.videocam_off_outlined,
-                              color: Colors.white70,
-                              size: 40,
-                            ),
-                          const SizedBox(height: 12),
-                          Text(
-                            _isInitializing
-                                ? (ar
-                                    ? 'جاري تشغيل الكاميرا...'
-                                    : 'Initializing camera...')
-                                : (_cameraError ??
-                                    (ar
-                                        ? 'استخدم الأزرار بالأسفل للتصوير أو اختيار صورة'
-                                        : 'Use buttons below to take or add a photo')),
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(color: Colors.white70),
-                          ),
-                          if (!_isInitializing) ...[
-                            const SizedBox(height: 12),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              alignment: WrapAlignment.center,
-                              children: [
-                                ElevatedButton.icon(
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: AppColors.primary,
-                                    foregroundColor: AppColors.darkInk,
-                                  ),
-                                  onPressed: _initCamera,
-                                  icon: const Icon(Icons.refresh, size: 16),
-                                  label: Text(ar ? 'إعادة المحاولة' : 'Retry'),
-                                ),
-                                if (_permissionDenied)
-                                  OutlinedButton.icon(
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: Colors.white,
-                                      side: const BorderSide(
-                                        color: Colors.white54,
-                                      ),
-                                    ),
-                                    onPressed: () =>
-                                        GoogleMapsService.openAppSettings(),
-                                    icon: const Icon(Icons.settings, size: 16),
-                                    label: Text(
-                                      ar ? 'الإعدادات' : 'Open Settings',
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ],
-                      ),
+                    CameraPreviewSurface(
+                      controller: _cameraController,
+                      isInitializing: _isInitializing,
+                      isArabic: ar,
+                      onRetry: _initCamera,
+                      errorMessage: _cameraError,
+                      permissionDenied: _permissionDenied,
                     ),
                   if (_previewImagePath != null)
                     Positioned(

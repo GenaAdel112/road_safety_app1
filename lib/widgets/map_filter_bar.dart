@@ -9,10 +9,12 @@ class MapFilterBar extends StatelessWidget {
     super.key,
     required this.selectedKey,
     required this.onSelected,
+    this.padding = const EdgeInsets.symmetric(horizontal: 14),
   });
 
   final String selectedKey;
   final ValueChanged<String> onSelected;
+  final EdgeInsetsGeometry padding;
 
   static const List<String> filterKeys = [
     'near_me',
@@ -41,7 +43,7 @@ class MapFilterBar extends StatelessWidget {
     return SizedBox(
       height: 34,
       child: ListView.separated(
-        padding: const EdgeInsets.symmetric(horizontal: 14),
+        padding: padding,
         scrollDirection: Axis.horizontal,
         itemCount: filterKeys.length,
         separatorBuilder: (_, _) => const SizedBox(width: 6),

@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:road_safety_app/models/hazard_model.dart';
 import 'package:road_safety_app/services/google_maps_service.dart';
 

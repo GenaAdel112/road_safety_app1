@@ -85,26 +85,26 @@ router.get('/nearby', authenticate, asyncHandler(async (req, res) => {
 }));
 
 router.get('/:id', authenticate, asyncHandler(async (req, res) => {
-  const hazard = await Hazard.findById(requireId(req.params.id));
+  const hazard = await Hazard.findById(requireId(req.params.id)).lean();
   if (!hazard) throw httpError(404, 'Hazard not found');
   const [decorated] = await attachUserState([hazard], req.user);
   res.json({ hazard: decorated });
 }));
 
-// PATCH /api/hazards/:id/favorite   (toggle favorite)
+// PATCH /api/hazards/:id/favorite   (atomic toggle — avoids loading User.profileImage)
 router.patch('/:id/favorite', authenticate, asyncHandler(async (req, res) => {
   const id = requireId(req.params.id);
-  const hazard = await Hazard.findById(id);
-  if (!hazard) throw httpError(404, 'Hazard not found');
-  const user = await User.findById(req.user._id);
-  const exists = (user.favoriteHazards || []).some((hid) => String(hid) === String(id));
-  if (exists) {
-    user.favoriteHazards = user.favoriteHazards.filter((hid) => String(hid) !== String(id));
-  } else {
-    user.favoriteHazards.push(id);
-  }
-  await user.save();
-  res.json({ hazardId: id, isFavorite: !exists });
+  const existsHazard = await Hazard.exists({ _id: id });
+  if (!existsHazard) throw httpError(404, 'Hazard not found');
+
+  const alreadyFav = (req.user.favoriteHazards || []).some((hid) => String(hid) === String(id));
+  await User.updateOne(
+    { _id: req.user._id },
+    alreadyFav
+      ? { $pull: { favoriteHazards: id } }
+      : { $addToSet: { favoriteHazards: id } }
+  );
+  res.json({ hazardId: id, isFavorite: !alreadyFav });
 }));
 
 // POST /api/hazards/:id/verify  { choice: "confirm" | "reject" }

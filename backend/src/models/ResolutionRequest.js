@@ -35,4 +35,6 @@ resolutionRequestSchema.pre('validate', async function () {
   }
 });
 
+resolutionRequestSchema.index({ status: 1, requestDate: 1 });
+
 module.exports = mongoose.model('ResolutionRequest', resolutionRequestSchema);

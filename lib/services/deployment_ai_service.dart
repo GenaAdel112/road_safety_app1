@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
@@ -50,6 +49,11 @@ class DeploymentAiService {
 
   static String? _activeSessionId;
   static bool _isMapActive = false;
+
+  /// Reused HTTP client for optional remote AI server (async I/O needs no isolate).
+  static final HttpClient _aiHttpClient = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 2)
+    ..idleTimeout = const Duration(seconds: 20);
 
   static bool get isActive => _isMapActive;
 
@@ -192,11 +196,9 @@ class DeploymentAiService {
       // 2. Optional fallback: Remote/local Python AI server if configured
       if (detections.isEmpty) {
         final url = '${ApiConfig.aiModelBaseUrl}/predict';
-        final rawBody = await Isolate.run(() async {
-          final client = HttpClient();
-          client.connectionTimeout = const Duration(seconds: 2);
+        final rawBody = await () async {
           try {
-            final req = await client.postUrl(Uri.parse(url));
+            final req = await _aiHttpClient.postUrl(Uri.parse(url));
             req.headers.contentType = ContentType.json;
             req.write(jsonEncode({
               'image_base64': imageBase64,
@@ -208,10 +210,10 @@ class DeploymentAiService {
               return '';
             }
             return body;
-          } finally {
-            client.close(force: true);
+          } catch (_) {
+            return '';
           }
-        }).catchError((_) => '');
+        }();
 
         if (rawBody.isNotEmpty) {
           final data = jsonDecode(rawBody) as Map<String, dynamic>;

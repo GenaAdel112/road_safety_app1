@@ -33,9 +33,11 @@ class _RoadSafetyAppState extends State<RoadSafetyApp> {
     final appState = widget.appState;
     return AppStateScope(
       appState: appState,
-      child: AnimatedBuilder(
-        animation: appState,
-        builder: (context, _) {
+      // Only rebuild MaterialApp when theme or language changes,
+      // not on every feed, notification, or tab update.
+      child: ValueListenableBuilder<int>(
+        valueListenable: appState.appShellConfigRevision,
+        builder: (context, _, _) {
           return MaterialApp(
             title: 'RoadSafety',
             debugShowCheckedModeBanner: false,

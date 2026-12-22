@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:latlong2/latlong.dart' as osm;
 import 'package:road_safety_app/constants/app_assets.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
@@ -32,8 +31,8 @@ class AlertScreen extends StatefulWidget {
 class _AlertScreenState extends State<AlertScreen> {
   final MapController _mapController = MapController();
   String _selectedFilterKey = 'near_me';
-  gmaps.LatLng _currentGps = GoogleMapsService.defaultAswanCenter;
-  StreamSubscription<gmaps.LatLng>? _gpsSub;
+  osm.LatLng _currentGps = GoogleMapsService.defaultAswanCenter;
+  StreamSubscription<osm.LatLng>? _gpsSub;
   ({HazardModel hazard, double distanceMeters})? _nearbyAlert;
   String? _lastAlertedHazardId;
   bool _gpsStarted = false;
@@ -73,7 +72,7 @@ class _AlertScreenState extends State<AlertScreen> {
     });
   }
 
-  void _fitRouteOrCenter(ScoredRouteResult? scoredRoute, gmaps.LatLng pos) {
+  void _fitRouteOrCenter(ScoredRouteResult? scoredRoute, osm.LatLng pos) {
     try {
       final pts = scoredRoute?.route.points
               .map((p) => osm.LatLng(p.latitude, p.longitude))
@@ -94,7 +93,7 @@ class _AlertScreenState extends State<AlertScreen> {
     } catch (_) {}
   }
 
-  void _evaluateProximity(gmaps.LatLng pos) {
+  void _evaluateProximity(osm.LatLng pos) {
     if (!mounted) return;
     final appState = AppStateScope.of(context);
     if (!appState.nearbyHazardAlerts) {

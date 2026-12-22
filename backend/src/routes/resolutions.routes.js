@@ -21,7 +21,7 @@ router.post('/', authenticate, asyncHandler(async (req, res) => {
 }));
 
 router.get('/mine', authenticate, asyncHandler(async (req, res) => {
-  const requests = await ResolutionRequest.find({ user: req.user._id }).sort({ requestDate: -1 }).limit(50);
+  const requests = await ResolutionRequest.find({ user: req.user._id }).sort({ requestDate: -1 }).limit(50).lean();
   res.json({ requests });
 }));
 

@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:latlong2/latlong.dart';
 
 class MapsRouteOption {
   const MapsRouteOption({
@@ -67,6 +67,18 @@ class GoogleMapsService {
   static const LatLng defaultAswanCenter = LatLng(24.0889, 32.8998);
   static LatLng? _lastRealFix;
   static LatLng? get lastKnownRealLocation => _lastRealFix;
+
+  // Reused HTTP client + bounded TTL cache to avoid repeated TLS handshakes
+  // and duplicate Nominatim / OSRM requests.
+  static final HttpClient _httpClient = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 7)
+    ..idleTimeout = const Duration(seconds: 30)
+    ..maxConnectionsPerHost = 4
+    ..autoUncompress = true;
+
+  static final Map<String, ({dynamic value, DateTime expiresAt})> _jsonCache =
+      <String, ({dynamic value, DateTime expiresAt})>{};
+  static const int _maxCacheEntries = 64;
 
   static Future<bool> isLocationServiceEnabled() =>
       Geolocator.isLocationServiceEnabled();
@@ -432,17 +444,29 @@ class GoogleMapsService {
     return poly;
   }
 
-  static Future<dynamic> _getJsonDynamic(Uri uri) async {
-    final client = HttpClient();
-    client.connectionTimeout = const Duration(seconds: 7);
-    try {
-      final req = await client.getUrl(uri);
-      req.headers.set('User-Agent', 'RoadSafetyApp/2.4');
-      final res = await req.close();
-      final body = await res.transform(utf8.decoder).join();
-      return jsonDecode(body);
-    } finally {
-      client.close(force: true);
+  static Future<dynamic> _getJsonDynamic(
+    Uri uri, {
+    Duration ttl = const Duration(seconds: 90),
+  }) async {
+    final key = uri.toString();
+    final now = DateTime.now();
+    final hit = _jsonCache[key];
+    if (hit != null && now.isBefore(hit.expiresAt)) {
+      return hit.value;
     }
+
+    final req = await _httpClient.getUrl(uri).timeout(const Duration(seconds: 8));
+    req.headers.set('User-Agent', 'RoadSafetyApp/2.4');
+    final res = await req.close().timeout(const Duration(seconds: 8));
+    final body = await res.transform(utf8.decoder).join();
+    final decoded = jsonDecode(body);
+
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      if (_jsonCache.length >= _maxCacheEntries) {
+        _jsonCache.remove(_jsonCache.keys.first);
+      }
+      _jsonCache[key] = (value: decoded, expiresAt: now.add(ttl));
+    }
+    return decoded;
   }
 }

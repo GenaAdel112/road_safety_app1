@@ -23,8 +23,10 @@ const authenticate = asyncHandler(async (req, res, next) => {
   if (scheme !== 'Bearer' || !token) throw httpError(401, 'Authentication required');
   let payload;
   try { payload = jwt.verify(token, secret()); } catch { throw httpError(401, 'Invalid or expired token'); }
-  // Exclude large profileImage on every request for speed; select activeSessionId to enforce single session
-  const user = await User.findById(payload.sub).select('-profileImage +activeSessionId');
+  // Use .lean() and exclude large profileImage on every request for speed
+  const user = await User.findById(payload.sub)
+    .select('-profileImage -password +activeSessionId')
+    .lean();
   if (!user || user.accountStatus !== 'active') throw httpError(401, 'Account not available');
   if (user.activeSessionId && payload.sid !== user.activeSessionId) {
     throw httpError(
@@ -36,7 +38,7 @@ const authenticate = asyncHandler(async (req, res, next) => {
   if (!user.activeSessionId && payload.sid) {
     throw httpError(401, 'Your session has ended. Please log in again.', { code: 'SESSION_ENDED' });
   }
-  user.activeSessionId = undefined;
+  delete user.activeSessionId;
   req.user = user;
   next();
 });

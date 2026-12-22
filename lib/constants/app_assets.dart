@@ -37,8 +37,6 @@ class AppAssets {
   ];
 
   // Map & Alerts
-  static const String mapAswan = '$_imagesDir/map_aswan.png';
-  static const String mapAlertRoute = '$_imagesDir/map_alert_route.png';
   static const String iconDirection = '$_imagesDir/icon_direction.png';
   static const String sirenAlert = '$_imagesDir/siren_alert.png';
   static const String iconReportIntro = '$_imagesDir/icon_report_intro.png';

@@ -1,5 +1,25 @@
 const { httpError } = require('../utils/http');
 
+async function fetchWithTimeoutAndRetry(url, options = {}, { timeoutMs = 8000, retries = 1 } = {}) {
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, {
+        ...options,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (res.status >= 500 && attempt < retries) {
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastErr = err;
+      if (attempt === retries) break;
+    }
+  }
+  throw lastErr || httpError(504, 'External authentication service timed out.');
+}
+
 /**
  * Verifies Google OAuth idToken or accessToken directly with Google's servers
  * to guarantee the account and email are authentic and verified.
@@ -10,7 +30,7 @@ async function verifyGoogleToken({ idToken, accessToken }) {
   }
 
   if (idToken) {
-    const res = await fetch(
+    const res = await fetchWithTimeoutAndRetry(
       `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
     );
     if (!res.ok) {
@@ -30,7 +50,7 @@ async function verifyGoogleToken({ idToken, accessToken }) {
     };
   }
 
-  const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+  const res = await fetchWithTimeoutAndRetry('https://www.googleapis.com/oauth2/v3/userinfo', {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (!res.ok) {
@@ -62,7 +82,7 @@ async function verifyFacebookToken({ accessToken }) {
   const appId = (process.env.FACEBOOK_APP_ID || '').trim();
   const appSecret = (process.env.FACEBOOK_APP_SECRET || '').trim();
   if (appId && appSecret) {
-    const debugRes = await fetch(
+    const debugRes = await fetchWithTimeoutAndRetry(
       `https://graph.facebook.com/debug_token?input_token=${encodeURIComponent(accessToken)}&access_token=${encodeURIComponent(`${appId}|${appSecret}`)}`
     );
     if (!debugRes.ok) {
@@ -75,7 +95,7 @@ async function verifyFacebookToken({ accessToken }) {
     }
   }
 
-  const res = await fetch(
+  const res = await fetchWithTimeoutAndRetry(
     `https://graph.facebook.com/me?fields=id,name,email,picture.type(large)&access_token=${encodeURIComponent(accessToken)}`
   );
   if (!res.ok) {

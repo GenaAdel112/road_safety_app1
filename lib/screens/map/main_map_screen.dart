@@ -6,7 +6,6 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart' as gmaps;
 import 'package:latlong2/latlong.dart' as osm;
 import 'package:road_safety_app/constants/app_assets.dart';
 import 'package:road_safety_app/data/api_road_safety_repository.dart';
@@ -26,6 +25,7 @@ import 'package:road_safety_app/theme/app_text_styles.dart';
 import 'package:road_safety_app/utils/app_feedback.dart';
 import 'package:road_safety_app/utils/media_picker_helper.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
+import 'package:road_safety_app/widgets/camera_preview_surface.dart';
 import 'package:road_safety_app/widgets/hazard_pin_widget.dart';
 import 'package:road_safety_app/widgets/map_filter_bar.dart';
 
@@ -58,7 +58,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
   bool _cameraPermissionDenied = false;
   String? _cameraError;
   CameraController? _bgCameraController;
-  StreamSubscription<gmaps.LatLng>? _gpsSub;
+  StreamSubscription<osm.LatLng>? _gpsSub;
   String? _lastAlertedHazardId;
   DateTime? _lastAiReportAt;
   String? _lastAiHazardType;
@@ -106,6 +106,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
     _bgCameraController = null;
     unawaited(_disposeCameraSafely(controller));
     HazardAlertSound.stop();
+    OfflineYoloDetector.releaseModel();
     unawaited(DeploymentAiService.stopMapSession(_api));
     _mapController.dispose();
     super.dispose();
@@ -228,7 +229,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
     await _initLocation(promptIfDisabled: true, showSpinner: true);
   }
 
-  void _checkNearbyHazardsAndAlert(gmaps.LatLng userPos) {
+  void _checkNearbyHazardsAndAlert(osm.LatLng userPos) {
     if (!mounted || !widget.isActiveTab) return;
     final appState = AppStateScope.of(context);
     if (!appState.nearbyHazardAlerts) return;
@@ -293,6 +294,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
     final controller = _bgCameraController;
     _bgCameraController = null;
     unawaited(_disposeCameraSafely(controller));
+    OfflineYoloDetector.releaseModel();
     unawaited(DeploymentAiService.stopMapSession(_api));
     if (mounted) {
       setState(() {
@@ -781,45 +783,6 @@ class _MainMapScreenState extends State<MainMapScreen> {
     }).toList();
   }
 
-  Widget _buildCameraPreview(CameraController controller) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final size = constraints.biggest;
-        if (!size.isFinite || size.width <= 0 || size.height <= 0) {
-          return const SizedBox.shrink();
-        }
-        final rawAspect = controller.value.aspectRatio;
-        final isLandscape =
-            MediaQuery.orientationOf(context) == Orientation.landscape;
-        final safeAspect =
-            (rawAspect.isFinite && rawAspect > 0) ? rawAspect : (4 / 3);
-        final previewAspect = isLandscape ? safeAspect : (1 / safeAspect);
-        final boxAspect = size.width / size.height;
-
-        final double childWidth;
-        final double childHeight;
-        if (boxAspect > previewAspect) {
-          childWidth = size.width;
-          childHeight = size.width / previewAspect;
-        } else {
-          childHeight = size.height;
-          childWidth = size.height * previewAspect;
-        }
-
-        return ClipRect(
-          child: OverflowBox(
-            alignment: Alignment.center,
-            minWidth: childWidth,
-            maxWidth: childWidth,
-            minHeight: childHeight,
-            maxHeight: childHeight,
-            child: CameraPreview(controller),
-          ),
-        );
-      },
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final appState = AppStateScope.of(context);
@@ -1046,80 +1009,14 @@ class _MainMapScreenState extends State<MainMapScreen> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              if (_bgCameraController != null &&
-                  _bgCameraController!.value.isInitialized)
-                _buildCameraPreview(_bgCameraController!)
-              else
-                Container(
-                  color: Colors.black,
-                  padding: const EdgeInsets.all(16),
-                  alignment: Alignment.center,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_isCameraInitializing)
-                        const CircularProgressIndicator(
-                          color: AppColors.primary,
-                        )
-                      else
-                        const Icon(
-                          Icons.videocam_off_outlined,
-                          color: Colors.white70,
-                          size: 36,
-                        ),
-                      const SizedBox(height: 8),
-                      Text(
-                        _isCameraInitializing
-                            ? (ar
-                                ? 'جاري تشغيل الكاميرا...'
-                                : 'Starting AI camera...')
-                            : (_cameraError ??
-                                (ar
-                                    ? 'تعذر تشغيل الكاميرا'
-                                    : 'Unable to start camera')),
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white70),
-                      ),
-                      if (!_isCameraInitializing) ...[
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          alignment: WrapAlignment.center,
-                          children: [
-                            ElevatedButton.icon(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.primary,
-                                foregroundColor: AppColors.darkInk,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 6,
-                                ),
-                              ),
-                              onPressed: _initBackgroundCameraLoop,
-                              icon: const Icon(Icons.refresh, size: 15),
-                              label: Text(ar ? 'إعادة المحاولة' : 'Retry'),
-                            ),
-                            if (_cameraPermissionDenied)
-                              OutlinedButton.icon(
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: Colors.white,
-                                  side: const BorderSide(color: Colors.white54),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 6,
-                                  ),
-                                ),
-                                onPressed: () =>
-                                    GoogleMapsService.openAppSettings(),
-                                icon: const Icon(Icons.settings, size: 15),
-                                label: Text(ar ? 'الإعدادات' : 'Settings'),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+              CameraPreviewSurface(
+                controller: _bgCameraController,
+                isInitializing: _isCameraInitializing,
+                isArabic: ar,
+                onRetry: _initBackgroundCameraLoop,
+                errorMessage: _cameraError,
+                permissionDenied: _cameraPermissionDenied,
+              ),
               Positioned(
                 left: 12,
                 right: 12,

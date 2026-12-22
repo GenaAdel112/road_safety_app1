@@ -2,10 +2,15 @@ const crypto = require('crypto');
 const router = require('express').Router();
 const { User, Post, Reaction, HazardReport, Hazard, ResolutionRequest, DetectionSession, Detection } = require('../models');
 const { authenticate, requireAdmin, signToken, newSessionId } = require('../middleware/auth');
+const { createRateLimiter } = require('../middleware/security');
 const { asyncHandler, httpError, pick, requireString } = require('../utils/http');
+const cache = require('../utils/cache');
 const V = require('../utils/validators');
 const { sendOtpEmail } = require('../services/email.service');
 const { verifySocialCredentials } = require('../services/socialAuth.service');
+
+const authLimiter = createRateLimiter({ windowMs: 60_000, max: 20, message: 'Too many login attempts. Please wait a minute.' });
+const otpLimiter = createRateLimiter({ windowMs: 60_000, max: 8, message: 'Too many OTP requests. Please wait a minute.' });
 
 const sha256 = (value) => crypto.createHash('sha256').update(String(value)).digest('hex');
 
@@ -29,7 +34,7 @@ const findUserByIdentifier = async (raw, selectExtra = '') => {
 };
 
 // POST /api/auth/register  -> role is ALWAYS "user" (admins are promoted from the server side)
-router.post('/register', asyncHandler(async (req, res) => {
+router.post('/register', authLimiter, asyncHandler(async (req, res) => {
   const data = pick(req.body, [
     'username', 'password', 'email', 'phoneNumber', 'fullName', 'dateOfBirth', 'profileImage', 'city',
   ]);
@@ -48,7 +53,7 @@ router.post('/register', asyncHandler(async (req, res) => {
 
 // POST /api/auth/login  (accepts email OR identifier: email / phone / username)
 // Enforces single active session: logging in generates a new sessionId, forcing any older session out.
-router.post('/login', asyncHandler(async (req, res) => {
+router.post('/login', authLimiter, asyncHandler(async (req, res) => {
   const raw = req.body.identifier ?? req.body.email;
   const identifier = requireString(raw, 'email').trim();
   const password = requireString(req.body.password, 'password');
@@ -75,13 +80,18 @@ router.post('/logout', authenticate, asyncHandler(async (req, res) => {
 }));
 
 // GET /api/auth/social/accounts?provider=google|facebook
+// Omits heavy base64 profileImage by default for fast responses; pass ?includeImages=true if needed.
 router.get('/social/accounts', asyncHandler(async (req, res) => {
   const provider = String(req.query.provider || '').toLowerCase();
+  const includeImages = req.query.includeImages === 'true';
   const filter = provider === 'google' || provider === 'facebook'
     ? { $or: [{ authProvider: provider }, { [`socialIds.${provider}`]: { $exists: true, $ne: null } }] }
     : {};
+  const projection = includeImages
+    ? 'fullName email username profileImage authProvider'
+    : 'fullName email username authProvider';
   const users = await User.find(filter)
-    .select('fullName email username profileImage authProvider')
+    .select(projection)
     .sort({ lastLogin: -1, registrationDate: -1 })
     .limit(5)
     .lean();
@@ -252,7 +262,7 @@ router.post('/change-password', authenticate, asyncHandler(async (req, res) => {
 }));
 
 // POST /api/auth/forgot-password/request-otp  { identifier }  (accepts email or phone, sends free email OTP)
-router.post('/forgot-password/request-otp', asyncHandler(async (req, res) => {
+router.post('/forgot-password/request-otp', otpLimiter, asyncHandler(async (req, res) => {
   const raw = req.body.identifier ?? req.body.email ?? req.body.phoneNumber;
   const identifier = requireString(raw, 'identifier').trim();
 
@@ -301,7 +311,7 @@ router.post('/forgot-password/request-otp', asyncHandler(async (req, res) => {
 }));
 
 // POST /api/auth/forgot-password/verify-otp  { identifier, otp }
-router.post('/forgot-password/verify-otp', asyncHandler(async (req, res) => {
+router.post('/forgot-password/verify-otp', otpLimiter, asyncHandler(async (req, res) => {
   const raw = req.body.identifier ?? req.body.email ?? req.body.phoneNumber;
   const identifier = requireString(raw, 'identifier').trim();
   const otp = requireString(req.body.otp, 'otp').trim();
@@ -358,7 +368,7 @@ router.post('/forgot-password/verify-otp', asyncHandler(async (req, res) => {
 }));
 
 // POST /api/auth/forgot-password/reset  { identifier, resetToken, newPassword }
-router.post('/forgot-password/reset', asyncHandler(async (req, res) => {
+router.post('/forgot-password/reset', otpLimiter, asyncHandler(async (req, res) => {
   const raw = req.body.identifier ?? req.body.email ?? req.body.phoneNumber;
   const identifier = requireString(raw, 'identifier').trim();
   const resetToken = requireString(req.body.resetToken, 'resetToken').trim();
@@ -421,8 +431,12 @@ router.get('/me/stats', authenticate, asyncHandler(async (req, res) => {
   });
 }));
 
-// GET /api/auth/admin/overview  (Single-roundtrip fast dashboard summary for Admin Dashboard)
+// GET /api/auth/admin/overview  (Single-roundtrip cached summary for Admin Dashboard)
 router.get('/admin/overview', authenticate, requireAdmin, asyncHandler(async (req, res) => {
+  const cacheKey = 'admin:overview';
+  const cached = cache.get(cacheKey);
+  if (cached) return res.json({ counts: cached });
+
   const [
     totalUsers,
     pendingPosts,
@@ -441,17 +455,17 @@ router.get('/admin/overview', authenticate, requireAdmin, asyncHandler(async (re
     Hazard.countDocuments({ hazardStatus: 'resolved' }),
   ]);
 
-  res.json({
-    counts: {
-      totalUsers,
-      pendingPosts,
-      pendingReports,
-      pendingResolutions,
-      pendingHazards,
-      activeHazards,
-      resolvedHazards,
-    },
-  });
+  const counts = {
+    totalUsers,
+    pendingPosts,
+    pendingReports,
+    pendingResolutions,
+    pendingHazards,
+    activeHazards,
+    resolvedHazards,
+  };
+  cache.set(cacheKey, counts, 15_000);
+  res.json({ counts });
 }));
 
 module.exports = router;

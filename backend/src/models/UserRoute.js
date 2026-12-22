@@ -32,4 +32,6 @@ userRouteSchema.pre('validate', function () {
   }
 });
 
+userRouteSchema.index({ user: 1, createdAt: -1 });
+
 module.exports = mongoose.model('UserRoute', userRouteSchema);

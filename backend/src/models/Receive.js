@@ -10,6 +10,7 @@ const receiveSchema = new mongoose.Schema({
 });
 
 receiveSchema.index({ user: 1, notification: 1 }, { unique: true });
-receiveSchema.index({ user: 1, isRead: 1 });
+receiveSchema.index({ user: 1, isRead: 1, _id: -1 });
+receiveSchema.index({ user: 1, _id: -1 });
 
 module.exports = mongoose.model('Receive', receiveSchema);

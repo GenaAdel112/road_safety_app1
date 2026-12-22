@@ -23,7 +23,8 @@ router.post('/', authenticate, asyncHandler(async (req, res) => {
 router.get('/mine', authenticate, asyncHandler(async (req, res) => {
   const { limit, skip } = parsePage(req.query);
   const routes = await UserRoute.find({ user: req.user._id }).sort({ createdAt: -1 }).skip(skip).limit(limit)
-    .populate('hazards', 'hazardType severityLevel latitude longitude');
+    .populate('hazards', 'hazardType severityLevel latitude longitude')
+    .lean();
   res.json({ routes });
 }));
 

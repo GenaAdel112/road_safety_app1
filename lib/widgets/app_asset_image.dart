@@ -7,7 +7,8 @@ import 'package:road_safety_app/constants/app_assets.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 
 /// Centralized image widget supporting bundled assets, local files,
-/// `http(s)://` URLs, and `data:image/...;base64,...` URIs.
+/// `http(s)://` URLs, and `data:image/...;base64,...` URIs without
+/// blocking the UI thread or decoding oversized bitmaps.
 class AppAssetImage extends StatelessWidget {
   const AppAssetImage({
     super.key,
@@ -19,14 +20,16 @@ class AppAssetImage extends StatelessWidget {
   });
 
   static final Map<String, Uint8List> _decodedCache = <String, Uint8List>{};
+  static const int _maxCacheEntries = 48;
 
   static Uint8List _decodeCached(String dataUri, String b64) {
-    final key = dataUri.length > 64
-        ? '${dataUri.length}:${dataUri.substring(0, 64)}'
-        : dataUri;
+    final len = dataUri.length;
+    final head = len > 48 ? dataUri.substring(0, 48) : dataUri;
+    final tail = len > 48 ? dataUri.substring(len - 32) : '';
+    final key = '$len:$head:$tail:${b64.hashCode}';
     final existing = _decodedCache[key];
     if (existing != null) return existing;
-    if (_decodedCache.length > 40) {
+    if (_decodedCache.length >= _maxCacheEntries) {
       _decodedCache.remove(_decodedCache.keys.first);
     }
     final bytes = base64Decode(b64);
@@ -40,6 +43,12 @@ class AppAssetImage extends StatelessWidget {
   final BoxFit fit;
   final double borderRadius;
 
+  int? _cachePx(BuildContext context, double? logical) {
+    if (logical == null || !logical.isFinite || logical <= 0) return null;
+    final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 3.0);
+    return (logical * dpr).round().clamp(32, 1440);
+  }
+
   Widget _errorFallback() => Container(
         width: width,
         height: height,
@@ -51,14 +60,20 @@ class AppAssetImage extends StatelessWidget {
         ),
       );
 
-  Widget _buildImage() {
+  Widget _buildImage(BuildContext context) {
     final path = assetPath.trim();
+    final cw = _cachePx(context, width);
+    final ch = _cachePx(context, height);
+
     if (path.startsWith('http://') || path.startsWith('https://')) {
       return Image.network(
         path,
         width: width,
         height: height,
+        cacheWidth: cw,
+        cacheHeight: ch,
         fit: fit,
+        gaplessPlayback: true,
         errorBuilder: (_, _, _) => _errorFallback(),
       );
     }
@@ -72,6 +87,8 @@ class AppAssetImage extends StatelessWidget {
             bytes,
             width: width,
             height: height,
+            cacheWidth: cw,
+            cacheHeight: ch,
             fit: fit,
             gaplessPlayback: true,
             errorBuilder: (_, _, _) => _errorFallback(),
@@ -82,31 +99,41 @@ class AppAssetImage extends StatelessWidget {
       }
     }
 
-    if (!path.startsWith('assets/')) {
-      final file = File(path);
-      if (file.existsSync()) {
-        return Image.file(
-          file,
-          width: width,
-          height: height,
-          fit: fit,
-          errorBuilder: (_, _, _) => _errorFallback(),
-        );
-      }
+    if (path.startsWith('assets/')) {
+      return Image.asset(
+        path,
+        width: width,
+        height: height,
+        cacheWidth: cw,
+        cacheHeight: ch,
+        fit: fit,
+        errorBuilder: (_, _, _) => _errorFallback(),
+      );
     }
 
-    return Image.asset(
-      path,
+    // Avoid synchronous File.existsSync() inside build(); errorBuilder handles missing files.
+    return Image.file(
+      File(path),
       width: width,
       height: height,
+      cacheWidth: cw,
+      cacheHeight: ch,
       fit: fit,
-      errorBuilder: (_, _, _) => _errorFallback(),
+      errorBuilder: (_, _, _) => Image.asset(
+        AppAssets.avatarPlaceholder,
+        width: width,
+        height: height,
+        cacheWidth: cw,
+        cacheHeight: ch,
+        fit: fit,
+        errorBuilder: (_, _, _) => _errorFallback(),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final image = _buildImage();
+    final image = _buildImage(context);
     if (borderRadius <= 0) return image;
     return ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),

@@ -22,18 +22,21 @@ module.exports = async function connectDB() {
     }
   }
 
+  const isServerless = Boolean(process.env.VERCEL);
   mongoose.set('strictQuery', true);
   cachedPromise = mongoose.connect(uri, {
-    maxPoolSize: 10,
-    minPoolSize: 2,
+    maxPoolSize: isServerless ? 5 : 10,
+    minPoolSize: isServerless ? 0 : 1,
     serverSelectionTimeoutMS: 6000,
     socketTimeoutMS: 20000,
-  }).then(async () => {
+  }).then(() => {
     console.log('MongoDB connected');
-    if (!indexesInitialized) {
+    // Only auto-build indexes off the critical request path
+    if (!indexesInitialized && !isServerless) {
       indexesInitialized = true;
-      // Build indexes in background without blocking subsequent warm calls
-      await Promise.all(Object.values(mongoose.models).map((m) => m.init())).catch(() => {});
+      setImmediate(() => {
+        Promise.all(Object.values(mongoose.models).map((m) => m.init())).catch(() => {});
+      });
     }
     return mongoose.connection;
   }).catch((err) => {

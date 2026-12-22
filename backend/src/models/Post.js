@@ -36,6 +36,7 @@ postSchema.pre('validate', function () {
 });
 
 postSchema.index({ status: 1, visibility: 1, createdAt: -1 });
+postSchema.index({ visibility: 1, status: 1, createdAt: -1 });
 postSchema.index({ user: 1, createdAt: -1 });
 postSchema.index({ hazard: 1 });
 

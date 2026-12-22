@@ -2,26 +2,32 @@ const express = require('express');
 const cors = require('cors');
 const zlib = require('zlib');
 const errorHandler = require('./middleware/error');
+const { securityHeaders } = require('./middleware/security');
 
 const app = express();
 app.disable('x-powered-by');
+app.use(securityHeaders);
 app.use(cors());
 app.use(express.json({ limit: '5mb' }));
 
-// Built-in lightweight gzip compression for faster API & Admin Dashboard transfers
+// Lightweight async gzip for medium JSON responses (skips tiny and huge payloads)
 app.use((req, res, next) => {
   const accept = req.headers['accept-encoding'] || '';
   if (!accept.includes('gzip')) return next();
   const origJson = res.json.bind(res);
   res.json = (body) => {
+    if (res.headersSent) return res;
     const raw = JSON.stringify(body);
-    if (raw.length < 1024) return origJson(body);
+    if (raw.length < 1024 || raw.length > 2 * 1024 * 1024) {
+      return origJson(body);
+    }
     zlib.gzip(Buffer.from(raw, 'utf8'), (err, compressed) => {
-      if (err) return origJson(body);
+      if (err || res.headersSent) return origJson(body);
       res.setHeader('Content-Encoding', 'gzip');
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Length', String(compressed.length));
       res.setHeader('Vary', 'Accept-Encoding');
-      res.send(compressed);
+      res.end(compressed);
     });
     return res;
   };

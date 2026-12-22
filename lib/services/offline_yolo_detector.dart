@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
@@ -7,6 +6,31 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:image/image.dart' as img;
 import 'package:onnxruntime/onnxruntime.dart';
 import 'package:road_safety_app/services/deployment_ai_service.dart';
+import 'package:road_safety_app/utils/background_executor.dart';
+
+class _FramePayload {
+  const _FramePayload({
+    required this.isBgra,
+    required this.yBytes,
+    required this.width,
+    required this.height,
+    required this.yRowStride,
+    this.uBytes,
+    this.vBytes,
+    this.uvRowStride = 0,
+    this.uvPixelStride = 1,
+  });
+
+  final bool isBgra;
+  final Uint8List yBytes;
+  final int width;
+  final int height;
+  final int yRowStride;
+  final Uint8List? uBytes;
+  final Uint8List? vBytes;
+  final int uvRowStride;
+  final int uvPixelStride;
+}
 
 class RawYoloResult {
   const RawYoloResult({
@@ -56,6 +80,14 @@ class OfflineYoloDetector {
     }
   }
 
+  /// Frees native ONNX session memory when AI scanning is closed.
+  static void releaseModel() {
+    try {
+      _session?.release();
+    } catch (_) {}
+    _session = null;
+  }
+
   static Future<List<AiModelDetection>> detectFromFile(
     String imagePath, {
     double confThreshold = 0.55,
@@ -83,7 +115,8 @@ class OfflineYoloDetector {
 
     try {
       final bytes = await File(imagePath).readAsBytes();
-      final inputFloats = await Isolate.run(() => _preprocessImage(bytes));
+      final inputFloats =
+          await BackgroundExecutor.computeReused(_preprocessImage, bytes);
       if (inputFloats == null) {
         return RawYoloResult(
           detections: const [],
@@ -145,24 +178,19 @@ class OfflineYoloDetector {
         uvPixelStride = frame.planes[1].bytesPerPixel ?? 1;
       }
 
-      final inputFloats = await Isolate.run(() {
-        if (formatGroup == ImageFormatGroup.bgra8888) {
-          return _preprocessBgra(yBytes, width, height, yRowStride);
-        }
-        if (uBytes != null && vBytes != null) {
-          return _preprocessYuv420(
-            yBytes,
-            uBytes,
-            vBytes,
-            width,
-            height,
-            yRowStride,
-            uvRowStride,
-            uvPixelStride,
-          );
-        }
-        return _preprocessGrayscale(yBytes, width, height, yRowStride);
-      });
+      final payload = _FramePayload(
+        isBgra: formatGroup == ImageFormatGroup.bgra8888,
+        yBytes: yBytes,
+        width: width,
+        height: height,
+        yRowStride: yRowStride,
+        uBytes: uBytes,
+        vBytes: vBytes,
+        uvRowStride: uvRowStride,
+        uvPixelStride: uvPixelStride,
+      );
+      final inputFloats =
+          await BackgroundExecutor.computeReused(_preprocessFramePayload, payload);
 
       final detections = await _runTensor(
         session,
@@ -204,48 +232,21 @@ class OfflineYoloDetector {
         uvPixelStride = frame.planes[1].bytesPerPixel ?? 1;
       }
 
-      return await Isolate.run(() {
-        final image = img.Image(width: width, height: height);
-        if (formatGroup == ImageFormatGroup.bgra8888) {
-          for (int y = 0; y < height; y++) {
-            final rowOffset = y * yRowStride;
-            for (int x = 0; x < width; x++) {
-              final i = rowOffset + x * 4;
-              if (i + 2 < yBytes.length) {
-                image.setPixelRgb(
-                    x, y, yBytes[i + 2], yBytes[i + 1], yBytes[i]);
-              }
-            }
-          }
-        } else if (uBytes != null && vBytes != null) {
-          for (int y = 0; y < height; y++) {
-            final uvRow = (y >> 1) * uvRowStride;
-            final yRow = y * yRowStride;
-            for (int x = 0; x < width; x++) {
-              final yIdx = yRow + x;
-              final uvIdx = uvRow + (x >> 1) * uvPixelStride;
-              if (yIdx >= yBytes.length ||
-                  uvIdx >= uBytes.length ||
-                  uvIdx >= vBytes.length) {
-                continue;
-              }
-              final yp = yBytes[yIdx];
-              final up = uBytes[uvIdx];
-              final vp = vBytes[uvIdx];
-              final r = (yp + (1.370705 * (vp - 128))).round().clamp(0, 255);
-              final g = (yp - (0.337633 * (up - 128)) - (0.698001 * (vp - 128)))
-                  .round()
-                  .clamp(0, 255);
-              final b = (yp + (1.732446 * (up - 128))).round().clamp(0, 255);
-              image.setPixelRgb(x, y, r, g, b);
-            }
-          }
-        } else {
-          return null;
-        }
-        final resized = width > 720 ? img.copyResize(image, width: 720) : image;
-        return Uint8List.fromList(img.encodeJpg(resized, quality: 70));
-      });
+      final payload = _FramePayload(
+        isBgra: formatGroup == ImageFormatGroup.bgra8888,
+        yBytes: yBytes,
+        width: width,
+        height: height,
+        yRowStride: yRowStride,
+        uBytes: uBytes,
+        vBytes: vBytes,
+        uvRowStride: uvRowStride,
+        uvPixelStride: uvPixelStride,
+      );
+      return await BackgroundExecutor.computeReused(
+        _encodeFramePayloadToJpeg,
+        payload,
+      );
     } catch (_) {
       return null;
     }
@@ -273,6 +274,70 @@ class OfflineYoloDetector {
     }
     if (rawValue is! List) return const [];
     return _parseYolo11Output(rawValue, confThreshold: confThreshold);
+  }
+
+  static Float32List _preprocessFramePayload(_FramePayload p) {
+    if (p.isBgra) {
+      return _preprocessBgra(p.yBytes, p.width, p.height, p.yRowStride);
+    }
+    if (p.uBytes != null && p.vBytes != null) {
+      return _preprocessYuv420(
+        p.yBytes,
+        p.uBytes!,
+        p.vBytes!,
+        p.width,
+        p.height,
+        p.yRowStride,
+        p.uvRowStride,
+        p.uvPixelStride,
+      );
+    }
+    return _preprocessGrayscale(p.yBytes, p.width, p.height, p.yRowStride);
+  }
+
+  static Uint8List? _encodeFramePayloadToJpeg(_FramePayload p) {
+    final image = img.Image(width: p.width, height: p.height);
+    if (p.isBgra) {
+      for (int y = 0; y < p.height; y++) {
+        final rowOffset = y * p.yRowStride;
+        for (int x = 0; x < p.width; x++) {
+          final i = rowOffset + x * 4;
+          if (i + 2 < p.yBytes.length) {
+            image.setPixelRgb(
+                x, y, p.yBytes[i + 2], p.yBytes[i + 1], p.yBytes[i]);
+          }
+        }
+      }
+    } else if (p.uBytes != null && p.vBytes != null) {
+      final uBytes = p.uBytes!;
+      final vBytes = p.vBytes!;
+      for (int y = 0; y < p.height; y++) {
+        final uvRow = (y >> 1) * p.uvRowStride;
+        final yRow = y * p.yRowStride;
+        for (int x = 0; x < p.width; x++) {
+          final yIdx = yRow + x;
+          final uvIdx = uvRow + (x >> 1) * p.uvPixelStride;
+          if (yIdx >= p.yBytes.length ||
+              uvIdx >= uBytes.length ||
+              uvIdx >= vBytes.length) {
+            continue;
+          }
+          final yp = p.yBytes[yIdx];
+          final up = uBytes[uvIdx];
+          final vp = vBytes[uvIdx];
+          final r = (yp + (1.370705 * (vp - 128))).round().clamp(0, 255);
+          final g = (yp - (0.337633 * (up - 128)) - (0.698001 * (vp - 128)))
+              .round()
+              .clamp(0, 255);
+          final b = (yp + (1.732446 * (up - 128))).round().clamp(0, 255);
+          image.setPixelRgb(x, y, r, g, b);
+        }
+      }
+    } else {
+      return null;
+    }
+    final resized = p.width > 720 ? img.copyResize(image, width: 720) : image;
+    return Uint8List.fromList(img.encodeJpg(resized, quality: 70));
   }
 
   static Float32List? _preprocessImage(Uint8List bytes) {

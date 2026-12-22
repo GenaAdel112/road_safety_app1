@@ -44,7 +44,7 @@ router.post('/', authenticate, asyncHandler(async (req, res) => {
 // GET /api/reports/mine   (Track My Report)
 router.get('/mine', authenticate, asyncHandler(async (req, res) => {
   const { limit, skip } = parsePage(req.query);
-  const reports = await HazardReport.find({ user: req.user._id }).sort({ createdAt: -1 }).skip(skip).limit(limit);
+  const reports = await HazardReport.find({ user: req.user._id }).sort({ createdAt: -1 }).skip(skip).limit(limit).lean();
   res.json({ reports });
 }));
 
