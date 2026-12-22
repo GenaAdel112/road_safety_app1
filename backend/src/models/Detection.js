@@ -22,5 +22,6 @@ const detectionSchema = new mongoose.Schema({
 
 detectionSchema.plugin(geoPlugin);
 detectionSchema.index({ session: 1, detectedAt: -1 });
+detectionSchema.index({ hazard: 1, status: 1, detectedAt: -1 });
 
 module.exports = mongoose.model('Detection', detectionSchema);

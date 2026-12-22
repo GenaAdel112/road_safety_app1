@@ -100,6 +100,32 @@ class AppValidators {
     return null;
   }
 
+  /// Cutoff date of birth so the user is strictly older than 16 years from today.
+  /// Example: on 22/12/2026, returns 21/12/2010.
+  static DateTime maxAllowedDob([DateTime? now]) {
+    final base = now ?? DateTime.now();
+    return DateTime(base.year - 16, base.month, base.day)
+        .subtract(const Duration(days: 1));
+  }
+
+  static DateTime? parseDateOfBirth(String? value) {
+    final trimmed = normalizeDigits(value?.trim() ?? '');
+    if (!_dobRegex.hasMatch(trimmed)) return null;
+    final parts = trimmed.split('/').map((e) => int.tryParse(e.trim())).toList();
+    if (parts.length != 3 ||
+        parts[0] == null ||
+        parts[1] == null ||
+        parts[2] == null) {
+      return null;
+    }
+    final day = parts[0]!;
+    final month = parts[1]!;
+    final year = parts[2]!;
+    final dt = DateTime(year, month, day);
+    if (dt.year != year || dt.month != month || dt.day != day) return null;
+    return dt;
+  }
+
   static String? validateDateOfBirth(
     String? value, {
     bool isArabic = false,
@@ -110,10 +136,20 @@ class AppValidators {
           ? 'أدخل تاريخ الميلاد بصيغة DD / MM / YYYY'
           : 'Enter date of birth (DD / MM / YYYY)';
     }
-    if (!_dobRegex.hasMatch(trimmed)) {
+    final parsed = parseDateOfBirth(trimmed);
+    if (parsed == null) {
       return isArabic
           ? 'الصيغة الصحيحة: يوم / شهر / سنة (مثال 15/08/2002)'
-          : 'Use format DD / MM / YYYY (e.g. 15/08/2002)';
+          : 'Use a valid date in DD / MM / YYYY format';
+    }
+    final maxDob = maxAllowedDob();
+    if (parsed.isAfter(maxDob)) {
+      final d = maxDob.day.toString().padLeft(2, '0');
+      final m = maxDob.month.toString().padLeft(2, '0');
+      final y = maxDob.year.toString();
+      return isArabic
+          ? 'يجب أن يكون العمر أكبر من 16 عامًا (مولود في $d/$m/$y أو أقدم)'
+          : 'You must be older than 16 years (born on or before $d/$m/$y)';
     }
     return null;
   }

@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:road_safety_app/data/api_client.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
+import 'package:road_safety_app/utils/app_feedback.dart';
 import 'package:road_safety_app/utils/app_validators.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
 import 'package:road_safety_app/widgets/app_text_fields.dart';
@@ -19,70 +19,72 @@ class ForgetPasswordScreen extends StatefulWidget {
 }
 
 class _ForgetPasswordScreenState extends State<ForgetPasswordScreen> {
-  final _phoneFormKey = GlobalKey<FormState>();
+  final _requestFormKey = GlobalKey<FormState>();
   final _resetFormKey = GlobalKey<FormState>();
-  final _phoneController = TextEditingController();
+  final _identifierController = TextEditingController();
   final _newPasswordController = TextEditingController();
   final _confirmController = TextEditingController();
 
-  bool _phoneVerified = false;
   bool _isBusy = false;
+  bool _parsedArgs = false;
+  String? _resetToken;
+  String _verifiedIdentifier = '';
   String _matchedName = '';
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_parsedArgs) {
+      _parsedArgs = true;
+      final args = ModalRoute.of(context)?.settings.arguments;
+      if (args is Map<String, dynamic>) {
+        _resetToken = args['resetToken']?.toString();
+        _verifiedIdentifier = (args['identifier'] ?? '').toString();
+        _matchedName = (args['fullName'] ?? '').toString();
+        if (_verifiedIdentifier.isNotEmpty) {
+          _identifierController.text = _verifiedIdentifier;
+        }
+      }
+    }
+  }
+
+  @override
   void dispose() {
-    _phoneController.dispose();
+    _identifierController.dispose();
     _newPasswordController.dispose();
     _confirmController.dispose();
     super.dispose();
   }
 
-  Future<void> _verifyPhone() async {
-    if (_isBusy || !(_phoneFormKey.currentState?.validate() ?? false)) return;
-    final ar = AppStateScope.of(context).isArabicHint;
+  Future<void> _sendOtp() async {
+    if (_isBusy || !(_requestFormKey.currentState?.validate() ?? false)) return;
+    final appState = AppStateScope.of(context);
+    final ar = appState.isArabicHint;
+    final identifier = _identifierController.text.trim();
     setState(() => _isBusy = true);
     try {
-      final name = await AppStateScope.of(context)
-          .verifyForgotPhoneAsync(_phoneController.text);
+      final result = await appState.requestForgotOtpAsync(identifier);
       if (!mounted) return;
-      setState(() {
-        _phoneVerified = true;
-        _matchedName = name;
-      });
-    } on ApiException catch (e) {
+      AppFeedback.showSuccess(
+        context,
+        AppStrings.byBool(
+          ar,
+          'A 6-digit verification code was sent to ${result.maskedEmail}.',
+          'تم إرسال رمز تحقق من 6 أرقام إلى ${result.maskedEmail}.',
+        ),
+      );
+      Navigator.pushNamed(
+        context,
+        AppRoutes.checkEmail,
+        arguments: {
+          'identifier': identifier,
+          'maskedEmail': result.maskedEmail,
+          'expiresInMinutes': result.expiresInMinutes,
+        },
+      );
+    } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.accentRed,
-            content: Text(
-              e.statusCode == 404
-                  ? AppStrings.byBool(
-                      ar,
-                      'Phone number is not registered in our database.',
-                      'رقم الهاتف غير مسجل في قاعدة البيانات.',
-                    )
-                  : e.message,
-            ),
-          ),
-        );
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.accentRed,
-            content: Text(
-              AppStrings.byBool(
-                ar,
-                'Could not verify phone number.',
-                'تعذر التحقق من رقم الهاتف.',
-              ),
-            ),
-          ),
-        );
+      AppFeedback.showFromError(context, e, isArabic: ar);
     } finally {
       if (mounted) setState(() => _isBusy = false);
     }
@@ -90,55 +92,34 @@ class _ForgetPasswordScreenState extends State<ForgetPasswordScreen> {
 
   Future<void> _updatePassword() async {
     if (_isBusy || !(_resetFormKey.currentState?.validate() ?? false)) return;
-    final ar = AppStateScope.of(context).isArabicHint;
+    final token = _resetToken;
+    if (token == null || token.isEmpty) return;
+    final appState = AppStateScope.of(context);
+    final ar = appState.isArabicHint;
     setState(() => _isBusy = true);
     try {
-      await AppStateScope.of(context).resetForgotPasswordAsync(
-        phoneNumber: _phoneController.text,
+      await appState.resetForgotPasswordAsync(
+        identifier: _verifiedIdentifier,
+        resetToken: token,
         newPassword: _newPasswordController.text,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.verifiedGreen,
-            content: Text(
-              AppStrings.byBool(
-                ar,
-                'Password updated! You can now log in.',
-                'تم تحديث كلمة المرور! يمكنك تسجيل الدخول الآن.',
-              ),
-            ),
-          ),
-        );
-      Navigator.pushReplacementNamed(context, AppRoutes.login);
-    } on ApiException catch (e) {
+      AppFeedback.showSuccess(
+        context,
+        AppStrings.byBool(
+          ar,
+          'Password updated! You can now log in with your new password.',
+          'تم تحديث كلمة المرور! يمكنك تسجيل الدخول الآن بكلمة المرور الجديدة.',
+        ),
+      );
+      Navigator.pushNamedAndRemoveUntil(
+        context,
+        AppRoutes.login,
+        (route) => route.settings.name == AppRoutes.welcome,
+      );
+    } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.accentRed,
-            content: Text(e.message),
-          ),
-        );
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.accentRed,
-            content: Text(
-              AppStrings.byBool(
-                ar,
-                'Failed to reset password.',
-                'فشل تحديث كلمة المرور.',
-              ),
-            ),
-          ),
-        );
+      AppFeedback.showFromError(context, e, isArabic: ar);
     } finally {
       if (mounted) setState(() => _isBusy = false);
     }
@@ -147,6 +128,7 @@ class _ForgetPasswordScreenState extends State<ForgetPasswordScreen> {
   @override
   Widget build(BuildContext context) {
     final ar = AppStateScope.of(context).isArabicHint;
+    final hasVerifiedOtp = _resetToken != null && _resetToken!.isNotEmpty;
 
     return Scaffold(
       body: SafeArea(
@@ -172,48 +154,44 @@ class _ForgetPasswordScreenState extends State<ForgetPasswordScreen> {
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      _phoneVerified
+                      hasVerifiedOtp
                           ? AppStrings.byBool(
                               ar,
-                              'Verified ${_matchedName.isNotEmpty ? _matchedName : 'account'}. Enter your new password below.',
-                              'تم التحقق من الحساب ${_matchedName.isNotEmpty ? _matchedName : ''}. أدخل كلمة المرور الجديدة.',
+                              'OTP verified for ${_matchedName.isNotEmpty ? _matchedName : 'your account'}. Enter your new password below.',
+                              'تم التحقق من الرمز لحساب ${_matchedName.isNotEmpty ? _matchedName : ''}. أدخل كلمة المرور الجديدة أدناه.',
                             )
                           : AppStrings.byBool(
                               ar,
-                              'Enter your registered phone number to verify your account.',
-                              'أدخل رقم الهاتف المسجل في حسابك للتحقق من الهوية.',
+                              'Enter your registered email or phone number and we will send a 6-digit OTP code to your email.',
+                              'أدخل بريدك الإلكتروني أو رقم هاتفك المسجل وسنرسل لك رمز تحقق OTP من 6 أرقام إلى بريدك.',
                             ),
                       style: AppTextStyles.bodySmall,
                     ),
                     const SizedBox(height: 22),
-                    if (!_phoneVerified)
+                    if (!hasVerifiedOtp)
                       Form(
-                        key: _phoneFormKey,
+                        key: _requestFormKey,
                         child: Column(
                           children: [
                             AuthFormField(
-                              label: AppStrings.phoneNumber(ar),
-                              hintText: '+20 1012345678',
-                              controller: _phoneController,
-                              keyboardType: TextInputType.phone,
-                              validator: (v) => (v == null || v.trim().length < 7)
-                                  ? AppStrings.byBool(
-                                      ar,
-                                      'Enter a valid phone number',
-                                      'أدخل رقم هاتف صحيحًا',
-                                    )
-                                  : null,
+                              label: AppStrings.emailOrPhone(ar),
+                              hintText: 'Example@gmail.com',
+                              controller: _identifierController,
+                              validator: (v) => AppValidators.validateEmailOrPhone(
+                                v,
+                                isArabic: ar,
+                              ),
                             ),
                             const SizedBox(height: 28),
                             Center(
                               child: AppButton(
                                 label: _isBusy
                                     ? AppStrings.byBool(
-                                        ar, 'Checking...', 'جاري التحقق...')
+                                        ar, 'Sending OTP...', 'جاري إرسال الرمز...')
                                     : AppStrings.byBool(
-                                        ar, 'Verify Phone', 'تحقق من الرقم'),
+                                        ar, 'Send OTP Code', 'إرسال رمز التحقق'),
                                 width: 225,
-                                onPressed: _isBusy ? null : _verifyPhone,
+                                onPressed: _isBusy ? null : _sendOtp,
                               ),
                             ),
                           ],
@@ -232,6 +210,7 @@ class _ForgetPasswordScreenState extends State<ForgetPasswordScreen> {
                               validator: (v) => AppValidators.validatePassword(
                                 v,
                                 isArabic: ar,
+                                minLength: 8,
                               ),
                             ),
                             const SizedBox(height: 14),

@@ -10,7 +10,10 @@ import 'package:road_safety_app/models/hazard_model.dart';
 import 'package:road_safety_app/models/notification_model.dart';
 import 'package:road_safety_app/models/route_place_model.dart';
 import 'package:road_safety_app/models/user_model.dart';
+import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/services/fcm_service.dart';
+import 'package:road_safety_app/services/local_storage_service.dart';
+import 'package:road_safety_app/utils/app_feedback.dart';
 import 'package:road_safety_app/utils/media_picker_helper.dart';
 
 class AppState extends ChangeNotifier {
@@ -23,9 +26,11 @@ class AppState extends ChangeNotifier {
     _notifications = _repository.getNotifications();
     _recentPlaces = _repository.getRecentPlaces();
     _helpFaqs = _repository.getHelpFaqs();
+    _api?.client.onSessionInvalidated = _handleSessionInvalidated;
     _loadPublicFaqs();
   }
 
+  final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
   final RoadSafetyRepository _repository;
   ApiRoadSafetyRepository? get _api =>
       _repository is ApiRoadSafetyRepository ? _repository : null;
@@ -44,6 +49,19 @@ class AppState extends ChangeNotifier {
   int _currentTabIndex = 0;
   bool _isSyncing = false;
   String? _lastSyncError;
+  String? _lastActionError;
+  String? _forcedLogoutMessage;
+  String? _focusedCommunityPostId;
+
+  bool _keepLoggedIn = true;
+  String _savedLoginIdentifier = '';
+  String _savedLoginPassword = '';
+  String? _restorableSubRoute;
+  bool _storageInitialized = false;
+
+  DateTime? _lastFeedFetchAt;
+  DateTime? _lastHazardsFetchAt;
+  DateTime? _lastDashboardFetchAt;
 
   // Settings toggles matching Settings screen
   bool nearbyHazardAlerts = true;
@@ -62,6 +80,14 @@ class AppState extends ChangeNotifier {
   UserModel get user => _user;
   bool get isSyncing => _isSyncing;
   String? get lastSyncError => _lastSyncError;
+  String? get lastActionError => _lastActionError;
+  String? get focusedCommunityPostId => _focusedCommunityPostId;
+  bool get keepLoggedIn => _keepLoggedIn;
+  String get savedLoginIdentifier => _savedLoginIdentifier;
+  String get savedLoginPassword => _savedLoginPassword;
+  String? get restorableSubRoute => _restorableSubRoute;
+  bool get hasRestorableSession =>
+      _keepLoggedIn && (_api?.client.hasToken ?? false);
   bool get isAuthenticated => _api?.client.hasToken ?? false;
   List<CommunityPostModel> get posts => List.unmodifiable(_posts);
   List<CommunityPostModel> get favoritePosts =>
@@ -82,26 +108,186 @@ class AppState extends ChangeNotifier {
   int get unreadNotificationsCount =>
       _notifications.where((n) => !n.isRead).length;
 
+  /// Restores saved session, login autofill, theme/language, and last visited page.
+  Future<void> initFromStorage() async {
+    if (_storageInitialized) return;
+    _storageInitialized = true;
+    final data = await LocalStorageService.load();
+
+    _isDarkMode = data['isDarkMode'] == true;
+    _isArabicHint = data['isArabicHint'] == true;
+    _keepLoggedIn = data['keepLoggedIn'] != false;
+    _savedLoginIdentifier = (data['lastLoginIdentifier'] ?? '').toString();
+    _savedLoginPassword = (data['lastLoginPassword'] ?? '').toString();
+
+    final savedTab = data['lastTabIndex'];
+    if (savedTab is int && savedTab >= 0 && savedTab <= 3) {
+      _currentTabIndex = savedTab;
+    }
+
+    final savedRoute = data['lastRoute']?.toString();
+    if (savedRoute != null && AppRoutes.isRestorableSubRoute(savedRoute)) {
+      _restorableSubRoute = savedRoute;
+    }
+
+    final savedToken = data['token']?.toString();
+    final savedUser = data['cachedUser'];
+    if (_keepLoggedIn && savedToken != null && savedToken.isNotEmpty) {
+      _api?.client.setToken(savedToken);
+      if (savedUser is Map<String, dynamic>) {
+        _user = UserModel.fromJson(savedUser);
+      }
+      final savedSettings = data['settings'];
+      if (savedSettings is Map<String, dynamic>) {
+        _applyServerSettings({
+          for (final e in savedSettings.entries)
+            if (e.value is bool) e.key: e.value as bool,
+        });
+      }
+      _posts = [];
+      _hazards = [];
+      _recentDetections = [];
+      _notifications = [];
+      _recentPlaces = [];
+      _isSyncing = true;
+      notifyListeners();
+      unawaited(_validateAndHydrateRestoredSession());
+    } else {
+      notifyListeners();
+    }
+  }
+
+  Future<void> _validateAndHydrateRestoredSession() async {
+    final api = _api;
+    if (api == null || !api.client.hasToken) return;
+    try {
+      final freshUser = await api.fetchMe();
+      _user = freshUser;
+      _applyServerSettings(api.lastUserSettings);
+      await _persistSessionSnapshot();
+      await _hydrateAuthenticatedData();
+    } on ApiException catch (e) {
+      if (e.statusCode == 401) {
+        _handleSessionInvalidated(
+          e.code ?? 'SESSION_ENDED',
+          AppErrorMapper.friendlyMessage(e, isArabic: _isArabicHint),
+        );
+      } else {
+        await _hydrateAuthenticatedData();
+      }
+    } catch (_) {
+      await _hydrateAuthenticatedData();
+    }
+  }
+
+  void _handleSessionInvalidated(String code, String message) {
+    if (!isAuthenticated) return;
+    _forcedLogoutMessage = AppErrorMapper.friendlyMessage(
+      ApiException(401, message, code: code),
+      isArabic: _isArabicHint,
+    );
+    resetForLogout(clearRemoteSession: false);
+    final nav = navigatorKey.currentState;
+    if (nav != null) {
+      nav.pushNamedAndRemoveUntil(AppRoutes.login, (_) => false);
+      final ctx = navigatorKey.currentContext;
+      if (ctx != null && ctx.mounted && _forcedLogoutMessage != null) {
+        final msg = _forcedLogoutMessage!;
+        _forcedLogoutMessage = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (ctx.mounted) AppFeedback.showWarning(ctx, msg);
+        });
+      }
+    }
+  }
+
+  String? consumeForcedLogoutMessage() {
+    final msg = _forcedLogoutMessage;
+    _forcedLogoutMessage = null;
+    return msg;
+  }
+
+  Future<void> saveLoginDraft({
+    required String identifier,
+    required String password,
+    required bool keepLoggedIn,
+  }) async {
+    _savedLoginIdentifier = identifier.trim();
+    _savedLoginPassword = password;
+    _keepLoggedIn = keepLoggedIn;
+    await LocalStorageService.setValues({
+      'lastLoginIdentifier': _savedLoginIdentifier,
+      'lastLoginPassword': _savedLoginPassword,
+      'keepLoggedIn': _keepLoggedIn,
+    });
+  }
+
+  void setKeepLoggedIn(bool value) {
+    _keepLoggedIn = value;
+    unawaited(LocalStorageService.setValues({'keepLoggedIn': value}));
+    notifyListeners();
+  }
+
+  void recordVisitedRoute(String? routeName) {
+    if (routeName == null || !isAuthenticated) return;
+    if (routeName == AppRoutes.mainShell) {
+      _restorableSubRoute = null;
+      unawaited(LocalStorageService.setValues({'lastRoute': null}));
+    } else if (AppRoutes.isRestorableSubRoute(routeName)) {
+      _restorableSubRoute = routeName;
+      unawaited(LocalStorageService.setValues({'lastRoute': routeName}));
+    }
+  }
+
+  void clearRestorableSubRoute() {
+    _restorableSubRoute = null;
+  }
+
+  void focusCommunityPost(String postId) {
+    _focusedCommunityPostId = postId;
+    setTabIndex(0);
+    notifyListeners();
+  }
+
+  void clearFocusedCommunityPost() {
+    _focusedCommunityPostId = null;
+  }
+
   void setTabIndex(int index) {
     if (_currentTabIndex == index) return;
     _currentTabIndex = index;
+    if (isAuthenticated) {
+      unawaited(LocalStorageService.setValues({
+        'lastTabIndex': index,
+        'lastRoute': null,
+      }));
+    }
     notifyListeners();
   }
 
   void toggleThemeMode() {
     _isDarkMode = !_isDarkMode;
+    unawaited(LocalStorageService.setValues({'isDarkMode': _isDarkMode}));
     notifyListeners();
   }
 
   void toggleLanguageHint() {
     _isArabicHint = !_isArabicHint;
+    unawaited(LocalStorageService.setValues({'isArabicHint': _isArabicHint}));
     notifyListeners();
   }
 
   Future<void> loginAsync({
     required String identifier,
     required String password,
+    bool keepLoggedIn = true,
   }) async {
+    _keepLoggedIn = keepLoggedIn;
+    await saveLoginDraft(
+      identifier: identifier,
+      password: password,
+      keepLoggedIn: keepLoggedIn,
+    );
     final api = _api;
     if (api == null) {
       login(identifier: identifier, password: password);
@@ -109,6 +295,7 @@ class AppState extends ChangeNotifier {
     }
     _user = await api.login(identifier: identifier.trim(), password: password);
     _prepareLiveAuthenticatedSession(api);
+    await _persistSessionSnapshot();
     await _hydrateAuthenticatedData();
   }
 
@@ -120,6 +307,11 @@ class AppState extends ChangeNotifier {
     required String dateOfBirth,
     required String city,
   }) async {
+    await saveLoginDraft(
+      identifier: email,
+      password: password,
+      keepLoggedIn: true,
+    );
     final api = _api;
     if (api == null) {
       signUp(
@@ -141,6 +333,7 @@ class AppState extends ChangeNotifier {
       city: city,
     );
     _prepareLiveAuthenticatedSession(api);
+    await _persistSessionSnapshot();
     await _hydrateAuthenticatedData();
   }
 
@@ -154,9 +347,8 @@ class AppState extends ChangeNotifier {
 
   Future<void> socialLoginAsync({
     required String provider,
-    required String email,
-    required String fullName,
-    String? providerId,
+    String? idToken,
+    String? accessToken,
   }) async {
     final api = _api;
     if (api == null) {
@@ -164,12 +356,37 @@ class AppState extends ChangeNotifier {
     }
     _user = await api.socialLogin(
       provider: provider,
-      email: email,
-      fullName: fullName,
-      providerId: providerId,
+      idToken: idToken,
+      accessToken: accessToken,
+    );
+    await saveLoginDraft(
+      identifier: _user.email,
+      password: '',
+      keepLoggedIn: true,
     );
     _prepareLiveAuthenticatedSession(api);
+    await _persistSessionSnapshot();
     await _hydrateAuthenticatedData();
+  }
+
+  Future<void> _persistSessionSnapshot() async {
+    final api = _api;
+    if (api == null) return;
+    await LocalStorageService.setValues({
+      'token': _keepLoggedIn ? api.client.token : null,
+      'keepLoggedIn': _keepLoggedIn,
+      'cachedUser': _user.toJson(),
+      'lastTabIndex': _currentTabIndex,
+      'settings': {
+        'nearbyHazardAlerts': nearbyHazardAlerts,
+        'visionDetection': visionDetection,
+        'motionVerification': motionVerification,
+        'lowDataMode': lowDataMode,
+        'anonymizeHazardReports': anonymizeHazardReports,
+        'showVerifiedBadge': showVerifiedBadge,
+        'locationHistory': locationHistory,
+      },
+    });
   }
 
   void _prepareLiveAuthenticatedSession(ApiRoadSafetyRepository api) {
@@ -281,6 +498,7 @@ class AppState extends ChangeNotifier {
       return true;
     } catch (e) {
       debugPrint('updateProfileAsync failed: $e');
+      _lastActionError = AppErrorMapper.friendlyMessage(e, isArabic: _isArabicHint);
       _user = previous;
       notifyListeners();
       return false;
@@ -373,20 +591,37 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<String> verifyForgotPhoneAsync(String phoneNumber) async {
+  Future<({String maskedEmail, int expiresInMinutes})> requestForgotOtpAsync(
+    String identifier,
+  ) async {
     final api = _api;
-    if (api == null) return _user.fullName;
-    return api.verifyForgotPhone(phoneNumber);
+    if (api == null) {
+      return (maskedEmail: identifier, expiresInMinutes: 15);
+    }
+    return api.requestForgotOtp(identifier);
+  }
+
+  Future<({String resetToken, String fullName})> verifyForgotOtpAsync({
+    required String identifier,
+    required String otp,
+  }) async {
+    final api = _api;
+    if (api == null) {
+      return (resetToken: 'mock_token', fullName: _user.fullName);
+    }
+    return api.verifyForgotOtp(identifier: identifier, otp: otp);
   }
 
   Future<void> resetForgotPasswordAsync({
-    required String phoneNumber,
+    required String identifier,
+    required String resetToken,
     required String newPassword,
   }) async {
     final api = _api;
     if (api == null) return;
     await api.resetForgotPassword(
-      phoneNumber: phoneNumber,
+      identifier: identifier,
+      resetToken: resetToken,
       newPassword: newPassword,
     );
   }
@@ -612,7 +847,12 @@ class AppState extends ChangeNotifier {
     String? imageAssetPath,
     String? locationOverride,
     bool isAiVerified = false,
+    bool pendingApproval = false,
+    String? hazardId,
+    double? latitude,
+    double? longitude,
   }) async {
+    _lastActionError = null;
     final normalizedTag = topic == 'Pothole Alert'
         ? 'Pothole'
         : topic == 'Speed Bump'
@@ -625,10 +865,13 @@ class AppState extends ChangeNotifier {
         ? locationOverride.trim()
         : (_user.city.isEmpty ? 'Aswan' : _user.city);
     final now = DateTime.now();
+    final initialStatus =
+        (isAiVerified || pendingApproval) ? 'pending' : 'approved';
     final newPost = CommunityPostModel(
       id: 'post_${now.millisecondsSinceEpoch}',
       authorId: _user.id,
       authorAvatarUrl: _user.avatarAssetPath,
+      status: initialStatus,
       authorInitials: initials,
       authorName: isDefaultName ? 'Driver User' : _user.fullName,
       authorNameAr: isDefaultName ? 'سائق سلامة الطريق' : _user.fullName,
@@ -643,6 +886,9 @@ class AppState extends ChangeNotifier {
       sharesCount: 0,
       isAiVerified: isAiVerified,
       createdAt: now,
+      hazardId: hazardId,
+      latitude: latitude,
+      longitude: longitude,
     );
     _posts = [newPost, ..._posts];
     _user = _user.copyWith(postsCount: _user.postsCount + 1);
@@ -661,13 +907,21 @@ class AppState extends ChangeNotifier {
         location: cityName,
         mediaUrl: uploadable,
         isAiVerified: isAiVerified,
+        pendingApproval: pendingApproval,
+        hazardId: hazardId,
+        latitude: latitude,
+        longitude: longitude,
       );
       _posts = [created, ..._posts.where((p) => p.id != newPost.id)];
       notifyListeners();
-      await refreshDashboardStats().catchError((_) {});
+      unawaited(refreshDashboardStats().catchError((_) {}));
       return true;
     } catch (e) {
       debugPrint('addCommunityPostAsync failed: $e');
+      _lastActionError = AppErrorMapper.friendlyMessage(
+        e,
+        isArabic: _isArabicHint,
+      );
       _posts = _posts.where((p) => p.id != newPost.id).toList();
       _user = _user.copyWith(
         postsCount: (_user.postsCount - 1).clamp(0, 999999),
@@ -675,6 +929,29 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+  }
+
+  /// Inserts an atomically-created AI hazard + pending community post returned
+  /// by the backend `/api/detection/sessions/:id/detections` endpoint.
+  void addAtomicAiDetectionResult({
+    HazardModel? hazard,
+    CommunityPostModel? post,
+  }) {
+    if (hazard == null && post == null) return;
+    if (hazard != null) {
+      _hazards = [hazard, ..._hazards.where((h) => h.id != hazard.id)];
+      _recentDetections = [
+        hazard,
+        ..._recentDetections.where((d) => d.id != hazard.id),
+      ];
+      lastSubmittedType = hazard.type;
+      lastSubmittedLocation = hazard.location;
+    }
+    if (post != null) {
+      _posts = [post, ..._posts.where((p) => p.id != post.id)];
+      _user = _user.copyWith(postsCount: _user.postsCount + 1);
+    }
+    notifyListeners();
   }
 
   void submitHazardReport({
@@ -749,6 +1026,7 @@ class AppState extends ChangeNotifier {
       return true;
     } catch (e) {
       debugPrint('submitHazardReportAsync failed: $e');
+      _lastActionError = AppErrorMapper.friendlyMessage(e, isArabic: _isArabicHint);
       return false;
     }
   }
@@ -853,6 +1131,19 @@ class AppState extends ChangeNotifier {
     });
   }
 
+  Future<void> markAllNotificationsRead() async {
+    _notifications =
+        _notifications.map((n) => n.copyWith(isRead: true)).toList();
+    notifyListeners();
+    final api = _api;
+    if (api == null || !api.client.hasToken) return;
+    try {
+      await api.markAllNotificationsRead();
+    } catch (e) {
+      debugPrint('markAllNotificationsRead failed: $e');
+    }
+  }
+
   void toggleSetting(String key, bool value) {
     switch (key) {
       case 'nearbyHazardAlerts':
@@ -872,15 +1163,21 @@ class AppState extends ChangeNotifier {
     }
     notifyListeners();
     _runSilently(() async {
+      await _persistSessionSnapshot();
       final api = _api;
       if (api == null || !api.client.hasToken) return;
       await api.updateSettings({key: value});
     });
   }
 
-  void resetForLogout() {
-    unawaited(FcmService.unregister(_api));
-    _api?.client.clearToken();
+  void resetForLogout({bool clearRemoteSession = true}) {
+    final api = _api;
+    if (clearRemoteSession && api != null && api.client.hasToken) {
+      unawaited(api.logout().catchError((_) {}));
+    }
+    unawaited(FcmService.unregister(api));
+    api?.client.clearToken();
+    unawaited(LocalStorageService.clearAuthSession(keepSavedCredentials: true));
     _user = _repository.getInitialUser();
     _posts = _repository.getCommunityPosts();
     _hazards = _repository.getHazards();
@@ -889,33 +1186,54 @@ class AppState extends ChangeNotifier {
     _recentPlaces = _repository.getRecentPlaces();
     _isSyncing = false;
     _lastSyncError = null;
+    _lastActionError = null;
+    _restorableSubRoute = null;
+    _focusedCommunityPostId = null;
     _currentTabIndex = 0;
     notifyListeners();
   }
 
-  Future<void> refreshCommunityFeed() async {
+  Future<void> refreshCommunityFeed({bool force = false}) async {
     final api = _api;
     if (api == null || !api.client.hasToken) return;
+    if (!force &&
+        _lastFeedFetchAt != null &&
+        DateTime.now().difference(_lastFeedFetchAt!) <
+            const Duration(seconds: 10) &&
+        _posts.isNotEmpty) {
+      return;
+    }
     try {
       _posts = await api.fetchPosts();
+      _lastFeedFetchAt = DateTime.now();
       _lastSyncError = null;
       notifyListeners();
     } catch (e) {
-      _lastSyncError = e.toString();
+      _lastSyncError =
+          AppErrorMapper.friendlyMessage(e, isArabic: _isArabicHint);
       debugPrint('refreshCommunityFeed failed: $e');
     }
   }
 
-  Future<void> refreshHazards({double? lat, double? lng}) async {
+  Future<void> refreshHazards({double? lat, double? lng, bool force = false}) async {
     final api = _api;
     if (api == null || !api.client.hasToken) return;
+    if (!force &&
+        _lastHazardsFetchAt != null &&
+        DateTime.now().difference(_lastHazardsFetchAt!) <
+            const Duration(seconds: 10) &&
+        _hazards.isNotEmpty) {
+      return;
+    }
     try {
       final fetched = await api.fetchHazards();
       _hazards = fetched;
+      _lastHazardsFetchAt = DateTime.now();
       _lastSyncError = null;
       notifyListeners();
     } catch (e) {
-      _lastSyncError = e.toString();
+      _lastSyncError =
+          AppErrorMapper.friendlyMessage(e, isArabic: _isArabicHint);
       debugPrint('refreshHazards failed: $e');
     }
   }
@@ -924,8 +1242,8 @@ class AppState extends ChangeNotifier {
     final api = _api;
     if (api == null || !api.client.hasToken) return;
     await Future.wait([
-      refreshCommunityFeed(),
-      refreshHazards(),
+      refreshCommunityFeed(force: true),
+      refreshHazards(force: true),
     ]);
   }
 
@@ -951,9 +1269,17 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> refreshDashboardData() async {
+  Future<void> refreshDashboardData({bool force = false}) async {
     final api = _api;
     if (api == null || !api.client.hasToken) return;
+    if (!force &&
+        _lastDashboardFetchAt != null &&
+        DateTime.now().difference(_lastDashboardFetchAt!) <
+            const Duration(seconds: 10) &&
+        _recentDetections.isNotEmpty) {
+      return;
+    }
+    _lastDashboardFetchAt = DateTime.now();
     await Future.wait([
       refreshDashboardStats().catchError((_) {}),
       api.fetchRecentDetections().then((list) {
@@ -1072,7 +1398,9 @@ class AppState extends ChangeNotifier {
     ]);
 
     _isSyncing = false;
-    _lastSyncError = errors.isEmpty ? null : errors.join(' | ');
+    _lastSyncError = errors.isEmpty
+        ? null
+        : AppErrorMapper.friendlyMessage(errors.first, isArabic: _isArabicHint);
     notifyListeners();
   }
 

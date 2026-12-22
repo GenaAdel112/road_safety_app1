@@ -12,6 +12,7 @@ import 'package:road_safety_app/services/route_hazard_graph.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
+import 'package:road_safety_app/utils/app_feedback.dart';
 import 'package:road_safety_app/widgets/road_safety_app_bar.dart';
 
 class DirectionRouteScreen extends StatefulWidget {
@@ -28,7 +29,6 @@ class _DirectionRouteScreenState extends State<DirectionRouteScreen> {
     AppAssets.iconModeBus,
     AppAssets.iconModeWalk,
     AppAssets.iconModeBike,
-    AppAssets.iconModePlane,
   ];
 
   final _startController = TextEditingController();
@@ -196,20 +196,14 @@ class _DirectionRouteScreenState extends State<DirectionRouteScreen> {
           await GoogleMapsService.geocodeAddress(destText);
       if (destCoords == null) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              backgroundColor: AppColors.accentRed,
-              content: Text(
-                AppStrings.byBool(
-                  ar,
-                  'Could not find "$destText" on the map. Please pick a location from the list.',
-                  'تعذر العثور على "$destText" على الخريطة. اختر موقعًا من القائمة.',
-                ),
-              ),
-            ),
-          );
+        AppFeedback.showWarning(
+          context,
+          AppStrings.byBool(
+            ar,
+            'Could not find "$destText" on the map. Please pick a location from the list.',
+            'تعذر العثور على "$destText" على الخريطة. اختر موقعًا من القائمة.',
+          ),
+        );
         return;
       }
 

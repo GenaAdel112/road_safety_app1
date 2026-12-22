@@ -16,6 +16,10 @@ module.exports = function errorHandler(err, req, res, next) { // eslint-disable-
   const status = err.status || 500;
   if (status === 500) console.error(err);
   res.status(status).json({
-    error: { message: status === 500 ? 'Internal server error' : err.message, ...(err.fields && { fields: err.fields }) },
+    error: {
+      message: status === 500 ? 'Internal server error' : err.message,
+      ...(err.code && { code: err.code }),
+      ...(err.fields && { fields: err.fields }),
+    },
   });
 };

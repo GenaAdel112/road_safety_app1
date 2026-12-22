@@ -18,9 +18,13 @@ test('valid user passes and phone is normalized', async () => {
   assert.strictEqual(u.phoneNumber, '01012345678');
 });
 
-test('age must be >= driving licence age', async () => {
-  assert.ok((await errorsOf(validUser({ dateOfBirth: yearsAgo(17) }))).dateOfBirth);
-  assert.deepStrictEqual(await errorsOf(validUser({ dateOfBirth: yearsAgo(18) })), {});
+test('age must be > 16 years old', async () => {
+  const exactly16Today = new Date();
+  exactly16Today.setFullYear(exactly16Today.getFullYear() - 16);
+  assert.ok((await errorsOf(validUser({ dateOfBirth: yearsAgo(15) }))).dateOfBirth);
+  assert.ok((await errorsOf(validUser({ dateOfBirth: exactly16Today }))).dateOfBirth);
+  assert.deepStrictEqual(await errorsOf(validUser({ dateOfBirth: yearsAgo(16) })), {});
+  assert.deepStrictEqual(await errorsOf(validUser({ dateOfBirth: yearsAgo(17) })), {});
   assert.ok((await errorsOf(validUser({ dateOfBirth: new Date(Date.now() + 86400000) }))).dateOfBirth);
   assert.ok((await errorsOf(validUser({ dateOfBirth: yearsAgo(120) }))).dateOfBirth);
 });

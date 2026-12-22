@@ -58,8 +58,11 @@ class NotificationCard extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onRelatedHazardTap;
 
+  bool get _isMockNotif =>
+      item.id == 'notif_1' || item.id == 'notif_2' || item.id == 'notif_3';
+
   String _localizedTitle() {
-    if (!isArabic) return item.title;
+    if (!isArabic || !_isMockNotif) return item.title;
     return switch (item.id) {
       'notif_1' => 'تم اعتماد البلاغ',
       'notif_2' => 'مسار أكثر أمانًا قريب',
@@ -68,7 +71,7 @@ class NotificationCard extends StatelessWidget {
   }
 
   String _localizedSummary() {
-    if (!isArabic) return item.summary;
+    if (!isArabic || !_isMockNotif) return item.summary;
     return switch (item.id) {
       'notif_1' => 'تم التحقق من بلاغ الحفرة في طريق النصر.',
       'notif_2' => 'تم رصد حفرة عالية الخطورة على بعد 180 مترًا.',
@@ -77,7 +80,7 @@ class NotificationCard extends StatelessWidget {
   }
 
   String _localizedDetails() {
-    if (!isArabic) return item.detailedBody ?? item.summary;
+    if (!isArabic || !_isMockNotif) return item.detailedBody ?? item.summary;
     return switch (item.id) {
       'notif_1' =>
         'اجتاز بلاغ الحفرة في طريق النصر فحص الرؤية الحاسوبية وتأكيدات السائقين، وأصبح ظاهرًا الآن على خريطة المخاطر المباشرة.',
@@ -89,25 +92,37 @@ class NotificationCard extends StatelessWidget {
   }
 
   String _localizedTime() {
-    if (!isArabic) return isExpanded ? '${item.timeAgo} ago' : item.timeAgo;
+    if (!isArabic) {
+      if (isExpanded && !item.timeAgo.contains('ago') && item.timeAgo != 'Just now') {
+        return '${item.timeAgo} ago';
+      }
+      return item.timeAgo;
+    }
+    if (item.timeAgo == 'Just now') return 'الآن';
     return switch (item.timeAgo) {
       '5 min' => isExpanded ? 'منذ 5 دقائق' : '5 د',
       '12 min' => isExpanded ? 'منذ 12 دقيقة' : '12 د',
-      _ => isExpanded ? 'منذ يوم واحد' : '1 يوم',
+      '1 day' => isExpanded ? 'منذ يوم واحد' : '1 يوم',
+      _ => item.timeAgo
+          .replaceAll(' min ago', ' د')
+          .replaceAll(' hr ago', ' س')
+          .replaceAll(' day ago', ' ي'),
     };
   }
 
   String _localizedSeverity() {
-    if (!isArabic) return item.severityLabel ?? 'HIGH DANGER';
+    if (!isArabic) return item.severityLabel ?? 'ROAD UPDATE';
     return switch (item.category) {
       NotificationCategory.approved => 'بلاغ موثّق',
-      NotificationCategory.routeAlert => 'خطورة عالية',
+      NotificationCategory.routeAlert => 'تنبيه خطر',
       NotificationCategory.milestone => 'تأثير السائق',
     };
   }
 
   String _localizedRelatedTitle() {
-    if (!isArabic) return item.relatedHazardTitle ?? 'Pothole · Nagaa Al Karur';
+    if (!isArabic || !_isMockNotif) {
+      return item.relatedHazardTitle ?? item.title;
+    }
     return switch (item.id) {
       'notif_1' => 'حفرة · طريق النصر',
       'notif_2' => 'حفرة · نجع الكرور',
@@ -116,7 +131,9 @@ class NotificationCard extends StatelessWidget {
   }
 
   String _localizedRelatedMeta() {
-    if (!isArabic) return item.relatedHazardMeta ?? '96% AI confidence · 180 m';
+    if (!isArabic || !_isMockNotif) {
+      return item.relatedHazardMeta ?? item.summary;
+    }
     return switch (item.id) {
       'notif_1' => 'ثقة الذكاء الاصطناعي 95% · معتمد',
       'notif_2' => 'ثقة الذكاء الاصطناعي 96% · 180 م',
@@ -149,12 +166,29 @@ class NotificationCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      _localizedTitle(),
-                      style: AppTextStyles.bodyMedium.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: isDark ? AppColors.white : AppColors.darkInk,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _localizedTitle(),
+                            style: AppTextStyles.bodyMedium.copyWith(
+                              fontWeight:
+                                  item.isRead ? FontWeight.w500 : FontWeight.w700,
+                              color: isDark ? AppColors.white : AppColors.darkInk,
+                            ),
+                          ),
+                        ),
+                        if (!item.isRead)
+                          Container(
+                            width: 8,
+                            height: 8,
+                            margin: const EdgeInsetsDirectional.only(start: 8),
+                            decoration: const BoxDecoration(
+                              color: AppColors.primary,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                      ],
                     ),
                     const SizedBox(height: 4),
                     Text(_localizedSummary(), style: AppTextStyles.bodySmall),

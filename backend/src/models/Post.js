@@ -19,6 +19,10 @@ const postSchema = new mongoose.Schema(
     reviewedBy: { type: ObjectId, ref: 'User' },
     reviewedAt: Date,
     hazardTag: { type: String, trim: true, maxlength: 40 },
+    hazard: { type: ObjectId, ref: 'Hazard' },
+    detection: { type: ObjectId, ref: 'Detection' },
+    latitude: { type: Number, min: -90, max: 90 },
+    longitude: { type: Number, min: -180, max: 180 },
     isAiVerified: { type: Boolean, default: false },
     sharesCount: { type: Number, default: 0, min: 0 },
   },
@@ -32,5 +36,7 @@ postSchema.pre('validate', function () {
 });
 
 postSchema.index({ status: 1, visibility: 1, createdAt: -1 });
+postSchema.index({ user: 1, createdAt: -1 });
+postSchema.index({ hazard: 1 });
 
 module.exports = mongoose.model('Post', postSchema);

@@ -1,8 +1,32 @@
+const crypto = require('crypto');
 const router = require('express').Router();
-const { User, Post, Reaction, HazardReport } = require('../models');
-const { authenticate, signToken } = require('../middleware/auth');
+const { User, Post, Reaction, HazardReport, Hazard, ResolutionRequest, DetectionSession, Detection } = require('../models');
+const { authenticate, requireAdmin, signToken, newSessionId } = require('../middleware/auth');
 const { asyncHandler, httpError, pick, requireString } = require('../utils/http');
 const V = require('../utils/validators');
+const { sendOtpEmail } = require('../services/email.service');
+const { verifySocialCredentials } = require('../services/socialAuth.service');
+
+const sha256 = (value) => crypto.createHash('sha256').update(String(value)).digest('hex');
+
+const maskEmail = (email) => {
+  const [local, domain] = String(email || '').split('@');
+  if (!local || !domain) return email;
+  const visible = local.length <= 2 ? local[0] : local.slice(0, 2);
+  return `${visible}***@${domain}`;
+};
+
+const findUserByIdentifier = async (raw, selectExtra = '') => {
+  const identifier = String(raw || '').trim();
+  const lower = identifier.toLowerCase();
+  const normalizedPhone = V.normalizePhone(identifier);
+  const query = identifier.includes('@')
+    ? { email: lower }
+    : { $or: [{ email: lower }, { username: lower }, { phoneNumber: normalizedPhone }] };
+  const q = User.findOne(query);
+  if (selectExtra) q.select(selectExtra);
+  return q;
+};
 
 // POST /api/auth/register  -> role is ALWAYS "user" (admins are promoted from the server side)
 router.post('/register', asyncHandler(async (req, res) => {
@@ -12,29 +36,42 @@ router.post('/register', asyncHandler(async (req, res) => {
   for (const k of ['username', 'password', 'email', 'phoneNumber', 'fullName', 'city']) {
     if (data[k] !== undefined && typeof data[k] !== 'string') throw httpError(400, `${k} must be a string`);
   }
-  const user = await User.create({ ...data, role: 'user' });
-  res.status(201).json({ token: signToken(user), user });
+  const sid = newSessionId();
+  const user = await User.create({
+    ...data,
+    role: 'user',
+    activeSessionId: sid,
+    lastLogin: new Date(),
+  });
+  res.status(201).json({ token: signToken(user, sid), user });
 }));
 
 // POST /api/auth/login  (accepts email OR identifier: email / phone / username)
+// Enforces single active session: logging in generates a new sessionId, forcing any older session out.
 router.post('/login', asyncHandler(async (req, res) => {
   const raw = req.body.identifier ?? req.body.email;
   const identifier = requireString(raw, 'email').trim();
   const password = requireString(req.body.password, 'password');
 
-  const lower = identifier.toLowerCase();
-  const normalizedPhone = V.normalizePhone(identifier);
-  const query = identifier.includes('@')
-    ? { email: lower }
-    : { $or: [{ email: lower }, { username: lower }, { phoneNumber: normalizedPhone }] };
-
-  const user = await User.findOne(query).select('+password');
+  const user = await findUserByIdentifier(identifier, '+password +activeSessionId');
   if (!user) throw httpError(404, 'This email or account is not registered. Please sign up first.');
   if (!user.password) throw httpError(400, `Please sign in with ${user.authProvider || 'social login'}.`);
   if (!(await user.comparePassword(password))) throw httpError(401, 'Incorrect password.');
   if (user.accountStatus !== 'active') throw httpError(403, `Account is ${user.accountStatus}`);
-  await User.updateOne({ _id: user._id }, { lastLogin: new Date() });
-  res.json({ token: signToken(user), user });
+
+  const sid = newSessionId();
+  await User.updateOne({ _id: user._id }, { lastLogin: new Date(), activeSessionId: sid });
+  user.activeSessionId = undefined;
+  res.json({ token: signToken(user, sid), user });
+}));
+
+// POST /api/auth/logout -> invalidates current session token on the server
+router.post('/logout', authenticate, asyncHandler(async (req, res) => {
+  const fcmToken = typeof req.body?.fcmToken === 'string' ? req.body.fcmToken.trim() : '';
+  const update = { $set: { activeSessionId: null } };
+  if (fcmToken) update.$pull = { deviceTokens: fcmToken };
+  await User.updateOne({ _id: req.user._id }, update);
+  res.json({ loggedOut: true });
 }));
 
 // GET /api/auth/social/accounts?provider=google|facebook
@@ -51,27 +88,31 @@ router.get('/social/accounts', asyncHandler(async (req, res) => {
   res.json({ accounts: users });
 }));
 
-// POST /api/auth/social  { provider: "google"|"facebook", email, fullName, providerId? }
+// POST /api/auth/social  { provider: "google"|"facebook", idToken?, accessToken? }
+// Verifies token directly against Google / Facebook servers so spoofed accounts are blocked.
 router.post('/social', asyncHandler(async (req, res) => {
   const provider = requireString(req.body.provider, 'provider').toLowerCase().trim();
-  if (provider !== 'google' && provider !== 'facebook') {
-    throw httpError(400, 'provider must be google or facebook');
-  }
-  const email = requireString(req.body.email, 'email').toLowerCase().trim();
-  const fullName = requireString(req.body.fullName, 'fullName').trim();
-  const providerId = typeof req.body.providerId === 'string' && req.body.providerId.trim()
-    ? req.body.providerId.trim()
-    : `${provider}_${email}`;
+  const idToken = typeof req.body.idToken === 'string' ? req.body.idToken.trim() : '';
+  const accessToken = typeof req.body.accessToken === 'string' ? req.body.accessToken.trim() : '';
+
+  const verified = await verifySocialCredentials({ provider, idToken, accessToken });
+  const email = verified.email;
+  const fullName = verified.fullName;
+  const providerId = verified.providerId || `${provider}_${email}`;
 
   let user = await User.findOne({
     $or: [{ email }, { [`socialIds.${provider}`]: providerId }],
   });
   let isNewUser = false;
+  const sid = newSessionId();
 
   if (user) {
     if (user.accountStatus !== 'active') throw httpError(403, `Account is ${user.accountStatus}`);
     user.socialIds = { ...(user.socialIds || {}), [provider]: providerId };
+    user.emailVerified = true;
+    user.activeSessionId = sid;
     user.lastLogin = new Date();
+    if (!user.profileImage && verified.picture) user.profileImage = verified.picture;
     await user.save();
   } else {
     isNewUser = true;
@@ -82,18 +123,25 @@ router.post('/social', asyncHandler(async (req, res) => {
       username,
       email,
       fullName,
+      profileImage: verified.picture,
       authProvider: provider,
       socialIds: { [provider]: providerId },
+      emailVerified: true,
+      activeSessionId: sid,
       city: 'Aswan',
       role: 'user',
       lastLogin: new Date(),
     });
   }
 
-  res.status(isNewUser ? 201 : 200).json({ token: signToken(user), user, isNewUser });
+  user.activeSessionId = undefined;
+  res.status(isNewUser ? 201 : 200).json({ token: signToken(user, sid), user, isNewUser });
 }));
 
-router.get('/me', authenticate, (req, res) => res.json({ user: req.user }));
+router.get('/me', authenticate, asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user._id).lean();
+  res.json({ user: user || req.user });
+}));
 
 // DELETE /api/auth/me  (Delete account permanently from MongoDB)
 router.delete('/me', authenticate, asyncHandler(async (req, res) => {
@@ -140,7 +188,7 @@ router.patch('/me/settings', authenticate, asyncHandler(async (req, res) => {
     req.user._id,
     { $set: updates },
     { returnDocument: 'after', runValidators: true }
-  );
+  ).select('-profileImage');
   res.json({ user, settings: user.settings });
 }));
 
@@ -172,23 +220,134 @@ router.post('/change-password', authenticate, asyncHandler(async (req, res) => {
   res.json({ updated: true });
 }));
 
-// POST /api/auth/forgot-password/verify-phone  { phoneNumber }  (public)
-router.post('/forgot-password/verify-phone', asyncHandler(async (req, res) => {
-  const rawPhone = requireString(req.body.phoneNumber, 'phoneNumber').trim();
-  const normalized = V.normalizePhone(rawPhone);
-  const user = await User.findOne({ phoneNumber: normalized }).select('fullName phoneNumber').lean();
-  if (!user) throw httpError(404, 'No account found matching this phone number.');
-  res.json({ verified: true, fullName: user.fullName });
+// POST /api/auth/forgot-password/request-otp  { identifier }  (accepts email or phone, sends free email OTP)
+router.post('/forgot-password/request-otp', asyncHandler(async (req, res) => {
+  const raw = req.body.identifier ?? req.body.email ?? req.body.phoneNumber;
+  const identifier = requireString(raw, 'identifier').trim();
+
+  const user = await findUserByIdentifier(identifier, '+resetOtpSentAt');
+  if (!user) {
+    throw httpError(404, 'No account found matching this email or phone number.');
+  }
+  if (!user.email || user.email.endsWith('.local')) {
+    throw httpError(400, 'No valid email address is linked to this account.');
+  }
+  if (user.resetOtpSentAt && Date.now() - user.resetOtpSentAt.getTime() < 45 * 1000) {
+    const waitSec = Math.ceil((45 * 1000 - (Date.now() - user.resetOtpSentAt.getTime())) / 1000);
+    throw httpError(429, `Please wait ${waitSec}s before requesting a new code.`);
+  }
+
+  const otp = String(crypto.randomInt(100000, 1000000));
+  const otpHash = sha256(otp);
+  const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+
+  await sendOtpEmail({
+    to: user.email,
+    fullName: user.fullName,
+    otp,
+    expiresMinutes: 15,
+  });
+
+  await User.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        resetOtpHash: otpHash,
+        resetOtpExpiresAt: expiresAt,
+        resetOtpAttempts: 0,
+        resetOtpSentAt: new Date(),
+        resetTokenHash: null,
+        resetTokenExpiresAt: null,
+      },
+    }
+  );
+
+  res.json({
+    sent: true,
+    maskedEmail: maskEmail(user.email),
+    expiresInMinutes: 15,
+  });
 }));
 
-// POST /api/auth/forgot-password/reset  { phoneNumber, newPassword }  (public)
+// POST /api/auth/forgot-password/verify-otp  { identifier, otp }
+router.post('/forgot-password/verify-otp', asyncHandler(async (req, res) => {
+  const raw = req.body.identifier ?? req.body.email ?? req.body.phoneNumber;
+  const identifier = requireString(raw, 'identifier').trim();
+  const otp = requireString(req.body.otp, 'otp').trim();
+
+  if (!/^\d{6}$/.test(otp)) {
+    throw httpError(400, 'Please enter the 6-digit verification code.');
+  }
+
+  const user = await findUserByIdentifier(
+    identifier,
+    '+resetOtpHash +resetOtpExpiresAt +resetOtpAttempts'
+  );
+  if (!user || !user.resetOtpHash || !user.resetOtpExpiresAt) {
+    throw httpError(400, 'No active verification code found. Please request a new code.');
+  }
+  if (user.resetOtpExpiresAt < new Date()) {
+    throw httpError(400, 'Verification code has expired. Please request a new code.');
+  }
+  if ((user.resetOtpAttempts || 0) >= 5) {
+    throw httpError(429, 'Too many failed attempts. Please request a new code.');
+  }
+
+  if (sha256(otp) !== user.resetOtpHash) {
+    const nextAttempts = (user.resetOtpAttempts || 0) + 1;
+    await User.updateOne({ _id: user._id }, { $set: { resetOtpAttempts: nextAttempts } });
+    const remaining = Math.max(0, 5 - nextAttempts);
+    throw httpError(
+      400,
+      remaining > 0
+        ? `Invalid verification code. ${remaining} attempt(s) remaining.`
+        : 'Invalid verification code. Please request a new code.'
+    );
+  }
+
+  const resetToken = crypto.randomBytes(24).toString('hex');
+  await User.updateOne(
+    { _id: user._id },
+    {
+      $set: {
+        resetOtpHash: null,
+        resetOtpExpiresAt: null,
+        resetOtpAttempts: 0,
+        resetTokenHash: sha256(resetToken),
+        resetTokenExpiresAt: new Date(Date.now() + 15 * 60 * 1000),
+      },
+    }
+  );
+
+  res.json({
+    verified: true,
+    resetToken,
+    fullName: user.fullName,
+  });
+}));
+
+// POST /api/auth/forgot-password/reset  { identifier, resetToken, newPassword }
 router.post('/forgot-password/reset', asyncHandler(async (req, res) => {
-  const rawPhone = requireString(req.body.phoneNumber, 'phoneNumber').trim();
+  const raw = req.body.identifier ?? req.body.email ?? req.body.phoneNumber;
+  const identifier = requireString(raw, 'identifier').trim();
+  const resetToken = requireString(req.body.resetToken, 'resetToken').trim();
   const newPassword = requireString(req.body.newPassword, 'newPassword');
-  const normalized = V.normalizePhone(rawPhone);
-  const user = await User.findOne({ phoneNumber: normalized }).select('+password');
-  if (!user) throw httpError(404, 'No account found matching this phone number.');
+
+  const user = await findUserByIdentifier(
+    identifier,
+    '+password +resetTokenHash +resetTokenExpiresAt'
+  );
+  if (!user || !user.resetTokenHash || !user.resetTokenExpiresAt) {
+    throw httpError(400, 'Password reset session is invalid or expired. Please verify OTP again.');
+  }
+  if (user.resetTokenExpiresAt < new Date() || sha256(resetToken) !== user.resetTokenHash) {
+    throw httpError(401, 'Password reset verification expired. Please request a new OTP code.');
+  }
+
   user.password = newPassword;
+  user.resetTokenHash = null;
+  user.resetTokenExpiresAt = null;
+  user.activeSessionId = null;
   await user.save();
   res.json({ reset: true });
 }));
@@ -199,9 +358,10 @@ router.get('/me/stats', authenticate, asyncHandler(async (req, res) => {
   monthStart.setDate(1);
   monthStart.setHours(0, 0, 0, 0);
 
-  const userPostIds = await Post.distinct('_id', { user: req.user._id });
-  const { DetectionSession, Detection } = require('../models');
-  const userSessionIds = await DetectionSession.distinct('_id', { user: req.user._id });
+  const [userPostIds, userSessionIds] = await Promise.all([
+    Post.distinct('_id', { user: req.user._id }),
+    DetectionSession.distinct('_id', { user: req.user._id }),
+  ]);
 
   const [postsCount, likesCount, approvedCount, monthlyReports, monthlyDetections] = await Promise.all([
     Post.countDocuments({ user: req.user._id }),
@@ -227,6 +387,39 @@ router.get('/me/stats', authenticate, asyncHandler(async (req, res) => {
     approvedCount,
     monthlyVerified,
     monthlyProgress: Math.min(1, monthlyVerified / 15),
+  });
+}));
+
+// GET /api/auth/admin/overview  (Single-roundtrip fast dashboard summary for Admin Dashboard)
+router.get('/admin/overview', authenticate, requireAdmin, asyncHandler(async (req, res) => {
+  const [
+    totalUsers,
+    pendingPosts,
+    pendingReports,
+    pendingResolutions,
+    pendingHazards,
+    activeHazards,
+    resolvedHazards,
+  ] = await Promise.all([
+    User.countDocuments({}),
+    Post.countDocuments({ status: 'pending' }),
+    HazardReport.countDocuments({ reportStatus: 'pending' }),
+    ResolutionRequest.countDocuments({ status: 'pending' }),
+    Hazard.countDocuments({ hazardStatus: 'pending' }),
+    Hazard.countDocuments({ hazardStatus: 'active' }),
+    Hazard.countDocuments({ hazardStatus: 'resolved' }),
+  ]);
+
+  res.json({
+    counts: {
+      totalUsers,
+      pendingPosts,
+      pendingReports,
+      pendingResolutions,
+      pendingHazards,
+      activeHazards,
+      resolvedHazards,
+    },
   });
 }));
 

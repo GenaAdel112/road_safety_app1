@@ -72,6 +72,22 @@ class AppRoutes {
   static const String notificationsDetailed = '/notifications-detailed';
   static const String about = '/about';
 
+  static bool isRestorableSubRoute(String? routeName) {
+    return const {
+      createPost,
+      directionRoute,
+      reportHazard,
+      editProfile,
+      editProfilePhoto,
+      favorites,
+      privacyPolicy,
+      settings,
+      help,
+      notifications,
+      about,
+    }.contains(routeName);
+  }
+
   static Route<dynamic> onGenerateRoute(RouteSettings routeSettings) {
     final Widget page;
     switch (routeSettings.name) {

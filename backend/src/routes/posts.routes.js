@@ -9,22 +9,33 @@ const visibleTo = (user) => ({
   $or: [{ status: { $ne: 'rejected' }, visibility: 'public' }, { user: user._id }],
 });
 
-// POST /api/posts   (public posts go live immediately so all users can see and react)
+// POST /api/posts   (AI-model or pendingApproval posts start as "pending"; regular posts go live)
 router.post('/', authenticate, asyncHandler(async (req, res) => {
   const data = pick(req.body, [
-    'content', 'postType', 'mediaUrl', 'mediaType', 'location', 'visibility', 'hazardTag', 'isAiVerified',
+    'content', 'postType', 'mediaUrl', 'mediaType', 'location', 'visibility', 'hazardTag',
+    'isAiVerified', 'hazard', 'latitude', 'longitude',
   ]);
-  const status = data.visibility === 'private' ? 'pending' : 'approved';
+  if (data.hazard) requireId(data.hazard);
+  const shouldPend =
+    data.visibility === 'private' ||
+    data.isAiVerified === true ||
+    req.body.pendingApproval === true;
+  const status = shouldPend ? 'pending' : 'approved';
   const post = await Post.create({ ...data, user: req.user._id, status });
-  await post.populate('user', 'fullName username profileImage');
+  await post.populate([
+    { path: 'user', select: 'fullName username profileImage' },
+    { path: 'hazard', select: 'hazardType severityLevel hazardStatus confidencePercent verificationSource modelName address latitude longitude' },
+  ]);
   res.status(201).json({ post });
 }));
 
-// GET /api/posts   community feed: approved public posts + my own, with reaction counts
+// GET /api/posts   community feed: public posts (approved + pending, excluding rejected) + my own
 router.get('/', authenticate, asyncHandler(async (req, res) => {
   const { limit, skip } = parsePage(req.query);
   const posts = await Post.find(visibleTo(req.user)).sort({ createdAt: -1 }).skip(skip).limit(limit)
-    .populate('user', 'fullName username profileImage').lean();
+    .populate('user', 'fullName username profileImage')
+    .populate('hazard', 'hazardType severityLevel hazardStatus confidencePercent verificationSource modelName address latitude longitude')
+    .lean();
   const ids = posts.map((p) => p._id);
 
   const [counts, mine] = await Promise.all([
@@ -60,7 +71,7 @@ router.get('/admin', authenticate, requireAdmin, asyncHandler(async (req, res) =
   const status = oneOf(req.query.status || 'pending', C.REVIEW_STATUS, 'status');
   const { limit, skip } = parsePage(req.query);
   const posts = await Post.find({ status }).sort({ createdAt: 1 }).skip(skip).limit(limit)
-    .populate('user', 'fullName username');
+    .populate('user', 'fullName username').lean();
   res.json({ posts });
 }));
 

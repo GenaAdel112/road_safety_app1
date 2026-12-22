@@ -27,6 +27,7 @@ class HazardModel {
     this.latitude = 24.0889,
     this.longitude = 32.8998,
     this.modelName,
+    this.postId,
   });
 
   final String id;
@@ -53,6 +54,7 @@ class HazardModel {
   final double latitude;
   final double longitude;
   final String? modelName;
+  final String? postId;
 
   String localizedType(bool ar) =>
       ar ? (typeAr ?? AppStrings.hazardType(ar, type)) : type;
@@ -111,6 +113,7 @@ class HazardModel {
       latitude: latitude,
       longitude: longitude,
       modelName: modelName,
+      postId: postId,
     );
   }
 }

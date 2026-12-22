@@ -17,6 +17,8 @@ class CommunityPostCard extends StatelessWidget {
     required this.onApproveTap,
     required this.onShareTap,
     this.onImageTap,
+    this.onCardTap,
+    this.isHighlighted = false,
     this.onEditTap,
     this.onDeleteTap,
   });
@@ -26,6 +28,8 @@ class CommunityPostCard extends StatelessWidget {
   final VoidCallback onApproveTap;
   final VoidCallback onShareTap;
   final VoidCallback? onImageTap;
+  final VoidCallback? onCardTap;
+  final bool isHighlighted;
   final VoidCallback? onEditTap;
   final VoidCallback? onDeleteTap;
 
@@ -50,16 +54,22 @@ class CommunityPostCard extends StatelessWidget {
       _ => (ar ? 'قيد المراجعة' : 'Pending'),
     };
 
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.cardDark : AppColors.white,
-        borderRadius: BorderRadius.circular(AppDimensions.radiusCard),
-        border: Border.all(
-          color: isDark ? AppColors.borderDark : AppColors.borderLight,
+    return InkWell(
+      onTap: onCardTap ?? onImageTap,
+      borderRadius: BorderRadius.circular(AppDimensions.radiusCard),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: isDark ? AppColors.cardDark : AppColors.white,
+          borderRadius: BorderRadius.circular(AppDimensions.radiusCard),
+          border: Border.all(
+            color: isHighlighted
+                ? AppColors.primary
+                : (isDark ? AppColors.borderDark : AppColors.borderLight),
+            width: isHighlighted ? 2.2 : 1.0,
+          ),
         ),
-      ),
-      child: Column(
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -264,6 +274,7 @@ class CommunityPostCard extends StatelessWidget {
           ),
         ],
       ),
+    ),
     );
   }
 }

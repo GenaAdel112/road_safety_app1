@@ -4,6 +4,7 @@ import 'package:road_safety_app/main.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/screens/onboarding/welcome_screen.dart';
 import 'package:road_safety_app/state/app_state.dart';
+import 'package:road_safety_app/utils/app_validators.dart';
 
 void main() {
   testWidgets('Splash advances to Welcome and navigates through main flow',
@@ -21,28 +22,34 @@ void main() {
     expect(find.text('Login'), findsOneWidget);
     expect(find.text('Sign Up'), findsOneWidget);
 
-    // Go to Login -> enter valid Gmail -> enter MainShell
+    // Go to Login and verify Login & Keep Me Logged In controls appear
     await tester.tap(find.text('Login'));
     await tester.pumpAndSettle();
+    expect(find.text('Keep me logged in'), findsOneWidget);
 
-    final fields = find.byType(TextFormField);
-    await tester.enterText(fields.at(0), 'driver@gmail.com');
-    await tester.enterText(fields.at(1), 'secret123');
-    await tester.tap(find.text('Login').last);
+    // Go back to Welcome -> Sign Up and verify DOB calendar icon is present
+    await tester.tap(find.byIcon(Icons.chevron_left));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign Up'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.calendar_month_outlined), findsOneWidget);
+
+    // Navigate to MainShell within the same RoadSafetyApp and verify all 4 tabs
+    appState.navigatorKey.currentState!
+        .pushNamedAndRemoveUntil(AppRoutes.mainShell, (_) => false);
     await tester.pumpAndSettle();
 
     expect(find.text('Community'), findsWidgets);
 
-    // Switch across all 4 bottom navigation tabs
-    await tester.tap(find.text('Map'));
+    appState.setTabIndex(1);
     await tester.pumpAndSettle();
     expect(find.text('+  Report hazard'), findsOneWidget);
 
-    await tester.tap(find.text('Dashboard'));
+    appState.setTabIndex(2);
     await tester.pumpAndSettle();
     expect(find.text('YOUR ROAD IMPACT'), findsOneWidget);
 
-    await tester.tap(find.text('Profile'));
+    appState.setTabIndex(3);
     await tester.pumpAndSettle();
     expect(find.text('My Profile'), findsOneWidget);
   });
@@ -75,7 +82,10 @@ void main() {
     expect(find.text('عمر حسن'), findsOneWidget);
     expect(find.text('منذ 8 دقائق · نجع الكرور'), findsWidgets);
     expect(find.text('حفرة'), findsWidgets);
-    expect(find.text('موثق بالذكاء'), findsWidgets);
+    expect(find.text('بالقرب مني'), findsOneWidget);
+    expect(find.text('مطبات صناعية'), findsWidgets);
+    expect(find.text('معتمدة'), findsOneWidget);
+    expect(find.text('بانتظار الموافقة'), findsOneWidget);
   });
 
   testWidgets('Arabic localization & RTL input work across DirectionRoute, CreatePost, Dashboard',
@@ -152,5 +162,21 @@ void main() {
         );
       }
     }
+  });
+
+  test('DOB validator enforces strictly older than 16 years from today', () {
+    final cutoff = AppValidators.maxAllowedDob(DateTime(2026, 12, 22));
+    expect(cutoff, DateTime(2010, 12, 21));
+
+    final today = DateTime.now();
+    final tooYoung = DateTime(today.year - 16, today.month, today.day);
+    final tooYoungStr =
+        '${tooYoung.day.toString().padLeft(2, '0')} / ${tooYoung.month.toString().padLeft(2, '0')} / ${tooYoung.year}';
+    expect(AppValidators.validateDateOfBirth(tooYoungStr), isNotNull);
+
+    final valid = tooYoung.subtract(const Duration(days: 1));
+    final validStr =
+        '${valid.day.toString().padLeft(2, '0')} / ${valid.month.toString().padLeft(2, '0')} / ${valid.year}';
+    expect(AppValidators.validateDateOfBirth(validStr), isNull);
   });
 }

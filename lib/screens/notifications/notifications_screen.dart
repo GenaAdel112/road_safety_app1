@@ -44,6 +44,24 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               title: AppStrings.notifications(ar),
               titleColor: AppColors.titleGold,
             ),
+            if (appState.unreadNotificationsCount > 0)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: TextButton.icon(
+                    onPressed: () => appState.markAllNotificationsRead(),
+                    icon: const Icon(Icons.done_all_rounded, size: 18),
+                    label: Text(
+                      AppStrings.byBool(
+                        ar,
+                        'Mark all as read',
+                        'تحديد الكل كمقروء',
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             Expanded(
               child: RefreshIndicator(
                 onRefresh: () => appState.refreshNotifications(),

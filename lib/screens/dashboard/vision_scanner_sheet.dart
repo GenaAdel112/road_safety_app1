@@ -42,6 +42,7 @@ class _VisionScannerSheetState extends State<VisionScannerSheet> {
   String? _previewImagePath;
   List<AiModelDetection> _lastDetections = const [];
   String? _statusMessage;
+  String _selectedTypeOverride = 'auto'; // 'auto', 'pothole', 'speed_bump'
 
   @override
   void initState() {
@@ -179,17 +180,31 @@ class _VisionScannerSheetState extends State<VisionScannerSheet> {
       return;
     }
     final loc = await GoogleMapsService.getCurrentLocation();
-    final detections = await DeploymentAiService.detectFrame(
+    final coordsLabel =
+        '${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)}';
+    final resolvedAddr = await GoogleMapsService.reverseGeocode(
+      loc.latitude,
+      loc.longitude,
+    );
+    final locationLabel = (resolvedAddr != null && resolvedAddr.isNotEmpty)
+        ? resolvedAddr
+        : 'Live GPS ($coordsLabel)';
+
+    final res = await DeploymentAiService.detectFrameAndCreatePost(
       imageBase64: dataUri,
       imagePath: path,
       latitude: loc.latitude,
       longitude: loc.longitude,
       api: appState.apiRepository,
       allowOutsideMap: true,
+      createPost: true,
+      locationLabel: locationLabel,
+      hazardTypeOverride:
+          _selectedTypeOverride == 'auto' ? null : _selectedTypeOverride,
     );
     if (!mounted) return;
 
-    if (detections.isEmpty) {
+    if (res.detections.isEmpty) {
       if (deleteIfEmpty) await _safeDelete(path);
       setState(() {
         _lastDetections = const [];
@@ -201,42 +216,23 @@ class _VisionScannerSheetState extends State<VisionScannerSheet> {
       return;
     }
 
-    final top = detections.first;
-    final isPothole = top.hazardType == 'pothole';
-    final label = isPothole ? 'Pothole' : 'Speed Bump';
-    final coordsLabel =
-        '${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)}';
-    final locationLabel = 'Live GPS ($coordsLabel)';
-
+    final top = res.detections.first;
     setState(() {
-      _lastDetections = detections;
+      _lastDetections = res.detections;
       if (keepPreview) _previewImagePath = path;
       _statusMessage = ar
-          ? 'تم الرصد: ${top.className} (${top.confidencePercent}%) · ${top.estimatedSeverity}'
-          : 'Detected: ${top.className} (${top.confidencePercent}%) · ${top.estimatedSeverity}';
+          ? 'تم الرصد (قيد المراجعة): ${top.className} (${top.confidencePercent}%)'
+          : 'Detected (Pending approval): ${top.className} (${top.confidencePercent}%)';
     });
 
     HazardAlertSound.playFiveSecondAlert(force: true);
-    await Future.wait([
-      appState.submitHazardReportAsync(
-        hazardType: label,
-        location: locationLabel,
-        description:
-            'AI Vision Detection (${top.confidencePercent}%): $label detected.',
-        imageAssetPath: dataUri,
-        latitude: loc.latitude,
-        longitude: loc.longitude,
-      ),
-      appState.addCommunityPostAsync(
-        topic: isPothole ? 'Pothole Alert' : 'Speed Bump',
-        locationOverride: locationLabel,
-        isAiVerified: true,
-        description:
-            'AI Vision Detection (${top.confidencePercent}%): $label detected at $coordsLabel.',
-        imageAssetPath: dataUri,
-      ),
-    ]);
-    await appState.refreshDashboardData();
+    if (res.hazard != null || res.post != null) {
+      appState.addAtomicAiDetectionResult(
+        hazard: res.hazard,
+        post: res.post,
+      );
+    }
+    await appState.refreshDashboardData(force: true);
     if (deleteIfEmpty) await _safeDelete(path);
   }
 
@@ -402,7 +398,37 @@ class _VisionScannerSheetState extends State<VisionScannerSheet> {
               ],
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                AppFilterChip(
+                  label: ar ? 'تلقائي (الموديل)' : 'Auto (AI Model)',
+                  isSelected: _selectedTypeOverride == 'auto',
+                  onTap: () => setState(() => _selectedTypeOverride = 'auto'),
+                  height: 30,
+                ),
+                const SizedBox(width: 8),
+                AppFilterChip(
+                  label: ar ? 'حفرة' : 'Pothole',
+                  isSelected: _selectedTypeOverride == 'pothole',
+                  onTap: () =>
+                      setState(() => _selectedTypeOverride = 'pothole'),
+                  height: 30,
+                ),
+                const SizedBox(width: 8),
+                AppFilterChip(
+                  label: ar ? 'مطب صناعي' : 'Speed Bump',
+                  isSelected: _selectedTypeOverride == 'speed_bump',
+                  onTap: () =>
+                      setState(() => _selectedTypeOverride = 'speed_bump'),
+                  height: 30,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
           Row(
             children: [
               Expanded(

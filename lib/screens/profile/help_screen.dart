@@ -7,6 +7,7 @@ import 'package:road_safety_app/models/faq_item_model.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
+import 'package:road_safety_app/utils/app_feedback.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
 import 'package:road_safety_app/widgets/road_safety_app_bar.dart';
 
@@ -190,19 +191,14 @@ class HelpScreen extends StatelessWidget {
                           mode: LaunchMode.externalApplication,
                         );
                         if (!launched && context.mounted) {
-                          ScaffoldMessenger.of(context)
-                            ..hideCurrentSnackBar()
-                            ..showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  AppStrings.byBool(
-                                    ar,
-                                    'Could not open email app. Please email RoadSafety@gmail.com',
-                                    'تعذر فتح تطبيق البريد. يرجى مراسلة RoadSafety@gmail.com',
-                                  ),
-                                ),
-                              ),
-                            );
+                          AppFeedback.showWarning(
+                            context,
+                            AppStrings.byBool(
+                              ar,
+                              'Could not open email app. Please email RoadSafety@gmail.com',
+                              'تعذر فتح تطبيق البريد. يرجى مراسلة RoadSafety@gmail.com',
+                            ),
+                          );
                         }
                       },
                     ),

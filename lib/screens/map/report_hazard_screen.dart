@@ -1,12 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:road_safety_app/constants/app_assets.dart';
 import 'package:road_safety_app/constants/app_dimensions.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
+import 'package:road_safety_app/services/google_maps_service.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
+import 'package:road_safety_app/utils/app_feedback.dart';
 import 'package:road_safety_app/widgets/app_asset_image.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
 import 'package:road_safety_app/widgets/app_text_fields.dart';
@@ -44,6 +47,27 @@ class _ReportHazardScreenState extends State<ReportHazardScreen> {
   String _selectedType = 'Pothole';
   String? _selectedPhotoAsset;
   bool _confirmedAccurate = false;
+  double? _gpsLat;
+  double? _gpsLng;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadLiveLocation());
+  }
+
+  Future<void> _loadLiveLocation() async {
+    try {
+      final pos = await GoogleMapsService.getCurrentLocation();
+      _gpsLat = pos.latitude;
+      _gpsLng = pos.longitude;
+      final addr =
+          await GoogleMapsService.reverseGeocode(pos.latitude, pos.longitude);
+      if (mounted && addr != null && addr.isNotEmpty) {
+        setState(() => _locationController.text = addr);
+      }
+    } catch (_) {}
+  }
 
   @override
   void didChangeDependencies() {
@@ -91,68 +115,49 @@ class _ReportHazardScreenState extends State<ReportHazardScreen> {
   }
 
   Future<void> _submit() async {
-    final ar = AppStateScope.of(context).isArabicHint;
+    final appState = AppStateScope.of(context);
+    final ar = appState.isArabicHint;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     if (!_confirmedAccurate) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              AppStrings.byBool(
-                ar,
-                'Please confirm the report is accurate.',
-                'يرجى تأكيد صحة البلاغ.',
-              ),
-            ),
-          ),
-        );
+      AppFeedback.showWarning(
+        context,
+        AppStrings.byBool(
+          ar,
+          'Please confirm the report is accurate before submitting.',
+          'يرجى تأكيد صحة البلاغ قبل الإرسال.',
+        ),
+      );
       return;
     }
 
-    double lat = 24.0889;
-    double lng = 32.8998;
-    try {
-      final perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.always ||
-          perm == LocationPermission.whileInUse) {
-        final pos = await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(
-            timeLimit: Duration(seconds: 3),
-          ),
-        );
-        lat = pos.latitude;
-        lng = pos.longitude;
-      }
-    } catch (_) {}
+    if (_gpsLat == null || _gpsLng == null) {
+      final pos = await GoogleMapsService.getCurrentLocation();
+      _gpsLat = pos.latitude;
+      _gpsLng = pos.longitude;
+    }
 
     if (!mounted) return;
-    final ok = await AppStateScope.of(context).submitHazardReportAsync(
+    final ok = await appState.submitHazardReportAsync(
       hazardType: _selectedType,
       location: _locationController.text,
       description: _descriptionController.text,
       imageAssetPath: _selectedPhotoAsset,
-      latitude: lat,
-      longitude: lng,
+      latitude: _gpsLat ?? 24.0889,
+      longitude: _gpsLng ?? 32.8998,
     );
     if (!mounted) return;
     if (ok) {
       Navigator.pushReplacementNamed(context, AppRoutes.postSubmitted);
     } else {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.accentRed,
-            content: Text(
-              AppStrings.byBool(
-                ar,
-                'Failed to submit hazard report. Please try again.',
-                'فشل إرسال البلاغ إلى قاعدة البيانات.',
-              ),
+      AppFeedback.showError(
+        context,
+        appState.lastActionError ??
+            AppStrings.byBool(
+              ar,
+              'Failed to submit hazard report. Please try again.',
+              'فشل إرسال البلاغ إلى قاعدة البيانات.',
             ),
-          ),
-        );
+      );
     }
   }
 

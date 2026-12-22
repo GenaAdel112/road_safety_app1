@@ -1,10 +1,32 @@
 const express = require('express');
 const cors = require('cors');
+const zlib = require('zlib');
 const errorHandler = require('./middleware/error');
 
 const app = express();
+app.disable('x-powered-by');
 app.use(cors());
 app.use(express.json({ limit: '5mb' }));
+
+// Built-in lightweight gzip compression for faster API & Admin Dashboard transfers
+app.use((req, res, next) => {
+  const accept = req.headers['accept-encoding'] || '';
+  if (!accept.includes('gzip')) return next();
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    const raw = JSON.stringify(body);
+    if (raw.length < 1024) return origJson(body);
+    zlib.gzip(Buffer.from(raw, 'utf8'), (err, compressed) => {
+      if (err) return origJson(body);
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.send(compressed);
+    });
+    return res;
+  };
+  next();
+});
 
 app.get('/', (req, res) =>
   res.json({ status: 'ok', service: 'RoadSafety API', health: '/health' })

@@ -2,12 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_facebook_auth/flutter_facebook_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
-import 'package:road_safety_app/data/api_client.dart';
+import 'package:road_safety_app/config/api_config.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
+import 'package:road_safety_app/utils/app_feedback.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
 import 'package:road_safety_app/widgets/road_safety_app_bar.dart';
 
@@ -201,6 +202,9 @@ class CheckEmailTemplate extends StatelessWidget {
     required this.onResendPressed,
     this.statusMessage,
     this.statusColor,
+    this.subtitleOverride,
+    this.confirmLabelOverride,
+    this.isBusy = false,
   });
 
   final Widget Function(int index) otpSlotBuilder;
@@ -208,6 +212,9 @@ class CheckEmailTemplate extends StatelessWidget {
   final VoidCallback onResendPressed;
   final String? statusMessage;
   final Color? statusColor;
+  final String? subtitleOverride;
+  final String? confirmLabelOverride;
+  final bool isBusy;
 
   @override
   Widget build(BuildContext context) {
@@ -254,7 +261,7 @@ class CheckEmailTemplate extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      AppStrings.otpSubtitle(ar),
+                      subtitleOverride ?? AppStrings.otpSubtitle(ar),
                       textAlign: TextAlign.center,
                       style: AppTextStyles.bodySmall.copyWith(
                         height: 1.6,
@@ -275,6 +282,7 @@ class CheckEmailTemplate extends StatelessWidget {
                       const SizedBox(height: 24),
                       Text(
                         statusMessage!,
+                        textAlign: TextAlign.center,
                         style: AppTextStyles.cardTitle.copyWith(
                           color: statusColor,
                           fontWeight: FontWeight.w500,
@@ -284,9 +292,10 @@ class CheckEmailTemplate extends StatelessWidget {
                       const SizedBox(height: 48),
                     const SizedBox(height: 60),
                     AppButton(
-                      label: AppStrings.confirmNewPassword(ar),
+                      label: confirmLabelOverride ??
+                          AppStrings.confirmNewPassword(ar),
                       width: 225,
-                      onPressed: onConfirmPressed,
+                      onPressed: isBusy ? null : onConfirmPressed,
                     ),
                     const SizedBox(height: 14),
                     TextButton(
@@ -323,85 +332,77 @@ class CheckEmailTemplate extends StatelessWidget {
 
 final GoogleSignIn _googleSignIn = GoogleSignIn(
   scopes: const ['email', 'profile'],
+  serverClientId: ApiConfig.googleWebClientId,
 );
 
-/// Launches native Google Sign-In or Facebook Login SDK and authenticates
-/// the selected account against MongoDB (`POST /api/auth/social`).
+/// Launches native Google Sign-In or Facebook Login SDK and verifies the
+/// OAuth token directly on the backend so only real verified accounts succeed.
 Future<void> completeSocialAuth(BuildContext context, String provider) async {
   final appState = AppStateScope.of(context);
   final ar = appState.isArabicHint;
 
   try {
-    String? email;
-    String? fullName;
-    String? providerId;
+    String? idToken;
+    String? accessToken;
 
     if (provider.toLowerCase() == 'google') {
       // Force account chooser to appear so user can pick any Google account on device
       await _googleSignIn.signOut();
       final account = await _googleSignIn.signIn();
       if (account == null) return; // User cancelled native picker
-      email = account.email;
-      fullName = (account.displayName ?? '').trim().isNotEmpty
-          ? account.displayName!.trim()
-          : account.email.split('@').first;
-      providerId = account.id;
+      final auth = await account.authentication;
+      idToken = auth.idToken;
+      accessToken = auth.accessToken;
+      if ((idToken == null || idToken.isEmpty) &&
+          (accessToken == null || accessToken.isEmpty)) {
+        if (!context.mounted) return;
+        AppFeedback.showError(
+          context,
+          ar
+              ? 'تعذر التحقق من حساب جوجل. يرجى المحاولة مرة أخرى.'
+              : 'Could not verify your Google account token. Please try again.',
+        );
+        return;
+      }
     } else if (provider.toLowerCase() == 'facebook') {
       final result = await FacebookAuth.instance.login(
         permissions: const ['email', 'public_profile'],
       );
       if (result.status == LoginStatus.cancelled) return;
-      if (result.status != LoginStatus.success) {
+      if (result.status != LoginStatus.success || result.accessToken == null) {
         if (!context.mounted) return;
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              content: Text(
-                result.message ??
-                    (ar
-                        ? 'فشل تسجيل الدخول عبر فيسبوك.'
-                        : 'Facebook login failed.'),
-              ),
-            ),
-          );
+        AppFeedback.showError(
+          context,
+          result.message ??
+              (ar
+                  ? 'فشل تسجيل الدخول عبر فيسبوك.'
+                  : 'Facebook login failed.'),
+        );
         return;
       }
+      accessToken = result.accessToken!.tokenString;
       final userData = await FacebookAuth.instance.getUserData(
         fields: 'name,email,id',
       );
-      email = userData['email']?.toString();
-      fullName = userData['name']?.toString();
-      providerId = userData['id']?.toString();
-      if ((email == null || email.isEmpty) &&
-          providerId != null &&
-          providerId.isNotEmpty) {
-        email = 'fb_$providerId@facebook.local';
-      }
-      if (email == null || email.isEmpty) {
+      final email = userData['email']?.toString();
+      if (email == null || email.trim().isEmpty) {
         if (!context.mounted) return;
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              content: Text(
-                ar
-                    ? 'حساب فيسبوك لا يحتوي على بريد إلكتروني متاح.'
-                    : 'Facebook account did not provide an email address.',
-              ),
-            ),
-          );
+        AppFeedback.showError(
+          context,
+          ar
+              ? 'يجب أن يحتوي حساب فيسبوك على بريد إلكتروني موثق لتسجيل الدخول.'
+              : 'Your Facebook account must provide a verified email address.',
+        );
         return;
       }
     }
 
-    if (email == null || fullName == null || !context.mounted) return;
+    if (!context.mounted) return;
 
     await appState.socialLoginAsync(
       provider: provider,
-      email: email,
-      fullName: fullName,
-      providerId: providerId,
+      idToken: idToken,
+      accessToken: accessToken,
     );
 
     if (!context.mounted) return;
@@ -412,31 +413,19 @@ Future<void> completeSocialAuth(BuildContext context, String provider) async {
     );
   } on PlatformException catch (e) {
     if (!context.mounted) return;
+    final detail = (e.message ?? e.code).trim();
     final msg = e.code == 'sign_in_failed'
-        ? (ar
-            ? 'تسجيل الدخول بجوجل يحتاج ربط SHA-1 في Google Cloud Console (رمز الخطأ: ${e.message ?? e.code}).'
-            : 'Google Sign-In requires OAuth setup in Google Cloud Console (${e.message ?? e.code}).')
-        : (e.message ?? e.code);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(msg)));
-  } on ApiException catch (e) {
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(e.message)));
+        ? (detail.contains('ApiException: 10') || detail.contains(': 10')
+            ? (ar
+                ? 'إعداد Google Sign-In غير مكتمل لهذا التطبيق (خطأ 10: تأكد من إضافة بصمة SHA-1 واسم الحزمة com.example.road_safety_app في Google Cloud Console).'
+                : 'Google Sign-In is not configured for this build (Error 10: add your SHA-1 fingerprint and package com.example.road_safety_app in Google Cloud Console).')
+            : (ar
+                ? 'تعذر تسجيل الدخول بجوجل ($detail).'
+                : 'Google Sign-In failed ($detail).'))
+        : AppErrorMapper.friendlyMessage(e, isArabic: ar);
+    AppFeedback.showError(context, msg);
   } catch (e) {
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            ar
-                ? 'تعذر تسجيل الدخول عبر $provider: $e'
-                : 'Could not sign in with $provider: $e',
-          ),
-        ),
-      );
+    AppFeedback.showFromError(context, e, isArabic: ar);
   }
 }

@@ -3,6 +3,7 @@ import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
+import 'package:road_safety_app/utils/app_feedback.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
 import 'package:road_safety_app/widgets/road_safety_app_bar.dart';
 import 'package:road_safety_app/widgets/setting_switch_tile.dart';
@@ -44,31 +45,28 @@ class SettingsScreen extends StatelessWidget {
     if (confirmed == true && context.mounted) {
       final ok = await AppStateScope.of(context).deleteAccountAsync();
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            backgroundColor: ok ? AppColors.verifiedGreen : AppColors.accentRed,
-            content: Text(
-              ok
-                  ? AppStrings.byBool(
-                      ar,
-                      'Account deleted permanently.',
-                      'تم حذف الحساب نهائيًا.',
-                    )
-                  : AppStrings.byBool(
-                      ar,
-                      'Failed to delete account. Please try again.',
-                      'فشل حذف الحساب. حاول مرة أخرى.',
-                    ),
-            ),
+      if (ok) {
+        AppFeedback.showSuccess(
+          context,
+          AppStrings.byBool(
+            ar,
+            'Account deleted permanently.',
+            'تم حذف الحساب نهائيًا.',
           ),
         );
-      if (ok) {
         Navigator.pushNamedAndRemoveUntil(
           context,
           AppRoutes.welcome,
           (_) => false,
+        );
+      } else {
+        AppFeedback.showError(
+          context,
+          AppStrings.byBool(
+            ar,
+            'Failed to delete account. Please try again.',
+            'فشل حذف الحساب. حاول مرة أخرى.',
+          ),
         );
       }
     }

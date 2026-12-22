@@ -22,6 +22,8 @@ router.get('/', authenticate, asyncHandler(async (req, res) => {
       severityLabel: r.notification.severityLabel,
       relatedHazardTitle: r.notification.relatedHazardTitle,
       relatedHazardMeta: r.notification.relatedHazardMeta,
+      hazardId: r.notification.hazardId,
+      postId: r.notification.postId,
       createdAt: r.notification.createdAt,
       isRead: r.isRead,
     })),

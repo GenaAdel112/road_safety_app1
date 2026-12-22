@@ -1,12 +1,12 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:road_safety_app/constants/app_dimensions.dart';
-import 'package:road_safety_app/data/api_client.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
+import 'package:road_safety_app/utils/app_feedback.dart';
 import 'package:road_safety_app/utils/app_validators.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
 import 'package:road_safety_app/widgets/app_text_fields.dart';
@@ -44,25 +44,48 @@ class _SignUpScreenState extends State<SignUpScreen> {
     super.dispose();
   }
 
+  Future<void> _pickDateOfBirth() async {
+    final maxDob = AppValidators.maxAllowedDob();
+    final firstDate = DateTime(1920, 1, 1);
+    final parsed = AppValidators.parseDateOfBirth(_dobController.text);
+    DateTime initialDate = parsed ??
+        DateTime(DateTime.now().year - 20, DateTime.now().month, DateTime.now().day);
+    if (initialDate.isAfter(maxDob)) initialDate = maxDob;
+    if (initialDate.isBefore(firstDate)) initialDate = firstDate;
+
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initialDate,
+      firstDate: firstDate,
+      lastDate: maxDob,
+      helpText: AppStateScope.of(context).isArabicHint
+          ? 'اختر تاريخ الميلاد (أكبر من 16 سنة)'
+          : 'Select Date of Birth (must be older than 16)',
+    );
+    if (picked != null && mounted) {
+      final dd = picked.day.toString().padLeft(2, '0');
+      final mm = picked.month.toString().padLeft(2, '0');
+      final yyyy = picked.year.toString();
+      setState(() {
+        _dobController.text = '$dd / $mm / $yyyy';
+      });
+    }
+  }
+
   Future<void> _submit() async {
     if (_isSubmitting) return;
     final appState = AppStateScope.of(context);
     final ar = appState.isArabicHint;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     if (!_agreed) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              AppStrings.byBool(
-                ar,
-                'Please agree to the Terms of Use and Privacy Policy.',
-                'يرجى الموافقة على شروط الاستخدام وسياسة الخصوصية.',
-              ),
-            ),
-          ),
-        );
+      AppFeedback.showWarning(
+        context,
+        AppStrings.byBool(
+          ar,
+          'Please agree to the Terms of Use and Privacy Policy to continue.',
+          'يرجى الموافقة على شروط الاستخدام وسياسة الخصوصية للمتابعة.',
+        ),
+      );
       return;
     }
 
@@ -82,29 +105,9 @@ class _SignUpScreenState extends State<SignUpScreen> {
         AppRoutes.mainShell,
         (_) => false,
       );
-    } on ApiException catch (e) {
+    } catch (e) {
       if (!mounted) return;
-      final details = e.fields != null && e.fields!.isNotEmpty
-          ? e.fields!.values.first.toString()
-          : e.message;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(details)));
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              AppStrings.byBool(
-                ar,
-                'Could not connect to the server. Please check your internet connection.',
-                'تعذر الاتصال بالسيرفر. تأكد من اتصالك بالإنترنت.',
-              ),
-            ),
-          ),
-        );
+      AppFeedback.showFromError(context, e, isArabic: ar);
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -195,6 +198,21 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         controller: _dobController,
                         keyboardType: TextInputType.datetime,
                         height: AppDimensions.signUpFieldHeight,
+                        suffixIcon: IconButton(
+                          tooltip: AppStrings.byBool(
+                            ar,
+                            'Select date of birth',
+                            'اختر تاريخ الميلاد',
+                          ),
+                          onPressed: _pickDateOfBirth,
+                          icon: Icon(
+                            Icons.calendar_month_outlined,
+                            size: 20,
+                            color: isDark
+                                ? AppColors.white
+                                : AppColors.inputHint,
+                          ),
+                        ),
                         validator: (v) =>
                             AppValidators.validateDateOfBirth(v, isArabic: ar),
                       ),

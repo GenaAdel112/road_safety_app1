@@ -24,10 +24,30 @@ function getFcmMessaging() {
 }
 
 // one Notification document + one Receive row per recipient + optional FCM push
-async function notifyUsers(userIds, { type, title, message }) {
+async function notifyUsers(userIds, {
+  type,
+  title,
+  message,
+  detailedBody,
+  severityLabel,
+  relatedHazardTitle,
+  relatedHazardMeta,
+  hazardId,
+  postId,
+}) {
   const ids = [...new Set(userIds.filter(Boolean).map(String))];
   if (!ids.length) return null;
-  const notification = await Notification.create({ type, title, message });
+  const notification = await Notification.create({
+    type,
+    title,
+    message,
+    ...(detailedBody && { detailedBody }),
+    ...(severityLabel && { severityLabel }),
+    ...(relatedHazardTitle && { relatedHazardTitle }),
+    ...(relatedHazardMeta && { relatedHazardMeta }),
+    ...(hazardId && { hazardId }),
+    ...(postId && { postId }),
+  });
   await Receive.insertMany(ids.map((user) => ({ user, notification: notification._id })));
 
   const messaging = getFcmMessaging();

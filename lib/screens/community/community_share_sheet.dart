@@ -6,6 +6,7 @@ import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
+import 'package:road_safety_app/utils/app_feedback.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class CommunityShareSheet extends StatelessWidget {
@@ -50,19 +51,14 @@ class CommunityShareSheet extends StatelessWidget {
       mode: LaunchMode.externalApplication,
     );
     if (!launched && context.mounted) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              AppStrings.byBool(
-                ar,
-                'Could not open WhatsApp on this device.',
-                'تعذر فتح واتساب على هذا الجهاز.',
-              ),
-            ),
-          ),
-        );
+      AppFeedback.showWarning(
+        context,
+        AppStrings.byBool(
+          ar,
+          'Could not open WhatsApp on this device.',
+          'تعذر فتح واتساب على هذا الجهاز.',
+        ),
+      );
     }
   }
 
@@ -72,19 +68,14 @@ class CommunityShareSheet extends StatelessWidget {
     appState.incrementSharePost(postId);
     if (!context.mounted) return;
     Navigator.pop(context);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            AppStrings.byBool(
-              ar,
-              'Hazard link copied to clipboard!',
-              'تم نسخ رابط البلاغ!',
-            ),
-          ),
-        ),
-      );
+    AppFeedback.showSuccess(
+      context,
+      AppStrings.byBool(
+        ar,
+        'Hazard link copied to clipboard!',
+        'تم نسخ رابط البلاغ!',
+      ),
+    );
   }
 
   @override

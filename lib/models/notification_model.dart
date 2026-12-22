@@ -11,6 +11,8 @@ class NotificationModel {
     this.severityLabel,
     this.relatedHazardTitle,
     this.relatedHazardMeta,
+    this.hazardId,
+    this.postId,
     this.isRead = false,
   });
 
@@ -23,6 +25,8 @@ class NotificationModel {
   final String? severityLabel;
   final String? relatedHazardTitle;
   final String? relatedHazardMeta;
+  final String? hazardId;
+  final String? postId;
   final bool isRead;
 
   NotificationModel copyWith({bool? isRead}) {
@@ -36,6 +40,8 @@ class NotificationModel {
       severityLabel: severityLabel,
       relatedHazardTitle: relatedHazardTitle,
       relatedHazardMeta: relatedHazardMeta,
+      hazardId: hazardId,
+      postId: postId,
       isRead: isRead ?? this.isRead,
     );
   }

@@ -2,6 +2,7 @@ const dns = require('dns');
 const mongoose = require('mongoose');
 
 let cachedPromise = null;
+let indexesInitialized = false;
 
 module.exports = async function connectDB() {
   if (mongoose.connection.readyState === 1) {
@@ -22,10 +23,18 @@ module.exports = async function connectDB() {
   }
 
   mongoose.set('strictQuery', true);
-  cachedPromise = mongoose.connect(uri).then(async () => {
+  cachedPromise = mongoose.connect(uri, {
+    maxPoolSize: 10,
+    minPoolSize: 2,
+    serverSelectionTimeoutMS: 6000,
+    socketTimeoutMS: 20000,
+  }).then(async () => {
     console.log('MongoDB connected');
-    // Build all indexes (unique, 2dsphere, ...) defined in the models
-    await Promise.all(Object.values(mongoose.models).map((m) => m.init()));
+    if (!indexesInitialized) {
+      indexesInitialized = true;
+      // Build indexes in background without blocking subsequent warm calls
+      await Promise.all(Object.values(mongoose.models).map((m) => m.init())).catch(() => {});
+    }
     return mongoose.connection;
   }).catch((err) => {
     cachedPromise = null;

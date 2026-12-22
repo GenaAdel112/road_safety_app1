@@ -49,7 +49,6 @@ class AppAssets {
   static const String iconModeBus = '$_imagesDir/icon_mode_bus.png';
   static const String iconModeWalk = '$_imagesDir/icon_mode_walk.png';
   static const String iconModeBike = '$_imagesDir/icon_mode_bike.png';
-  static const String iconModePlane = '$_imagesDir/icon_mode_plane.png';
   static const String iconPreciseLocation = '$_imagesDir/icon_precise_loc.png';
 
   // Profile, Help, Notifications & About

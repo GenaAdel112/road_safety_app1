@@ -15,6 +15,7 @@ class AuthFormField extends StatefulWidget {
     this.validator,
     this.readOnly = false,
     this.onTap,
+    this.suffixIcon,
     this.height = AppDimensions.authFieldHeight,
   });
 
@@ -26,6 +27,7 @@ class AuthFormField extends StatefulWidget {
   final String? Function(String?)? validator;
   final bool readOnly;
   final VoidCallback? onTap;
+  final Widget? suffixIcon;
   final double height;
 
   @override
@@ -95,7 +97,7 @@ class _AuthFormFieldState extends State<AuthFormField> {
                             isDark ? AppColors.white : AppColors.inputHint,
                       ),
                     )
-                  : null,
+                  : widget.suffixIcon,
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(AppDimensions.radiusInput),
                 borderSide: BorderSide(

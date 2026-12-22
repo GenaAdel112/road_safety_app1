@@ -30,7 +30,7 @@ router.get('/', authenticate, requireAdmin, asyncHandler(async (req, res) => {
   const status = oneOf(req.query.status || 'pending', C.REVIEW_STATUS, 'status');
   const { limit, skip } = parsePage(req.query);
   const requests = await ResolutionRequest.find({ status }).sort({ requestDate: 1 }).skip(skip).limit(limit)
-    .populate('user', 'fullName username').populate('hazard', 'hazardType severityLevel address');
+    .populate('user', 'fullName username').populate('hazard', 'hazardType severityLevel address').lean();
   res.json({ requests });
 }));
 

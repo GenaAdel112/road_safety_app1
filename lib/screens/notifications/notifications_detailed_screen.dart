@@ -69,8 +69,32 @@ class _NotificationsDetailedScreenState
                           _expandedId = isExpanded ? null : item.id;
                         });
                       },
-                      onRelatedHazardTap: () =>
-                          Navigator.pushNamed(context, AppRoutes.alert),
+                      onRelatedHazardTap: () {
+                        if (item.hazardId != null) {
+                          final matched = appState.hazards
+                              .where((h) => h.id == item.hazardId)
+                              .firstOrNull;
+                          if (matched != null) {
+                            Navigator.pushNamed(
+                              context,
+                              AppRoutes.liveDetection,
+                              arguments: matched,
+                            );
+                            return;
+                          }
+                        }
+                        if (item.postId != null) {
+                          appState.focusCommunityPost(item.postId!);
+                          Navigator.pushNamedAndRemoveUntil(
+                            context,
+                            AppRoutes.mainShell,
+                            (_) => false,
+                            arguments: 0,
+                          );
+                          return;
+                        }
+                        Navigator.pushNamed(context, AppRoutes.alert);
+                      },
                     ),
                   );
                 },

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:road_safety_app/constants/app_dimensions.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
+import 'package:road_safety_app/screens/map/live_detection_result_screen.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
@@ -97,7 +98,16 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                       itemBuilder: (context, index) {
                         if (index < favoritePosts.length) {
                           final post = favoritePosts[index];
-                          return Container(
+                          return InkWell(
+                            onTap: () => Navigator.pushNamed(
+                              context,
+                              AppRoutes.liveDetection,
+                              arguments: DetectionDetailsArgs(post: post),
+                            ),
+                            borderRadius: BorderRadius.circular(
+                              AppDimensions.radiusCard,
+                            ),
+                            child: Container(
                             padding: const EdgeInsets.all(16),
                             decoration: BoxDecoration(
                               color: isDark
@@ -156,6 +166,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                                 ),
                               ],
                             ),
+                          ),
                           );
                         }
                         final item = favorites[index - favoritePosts.length];
@@ -230,7 +241,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                                 onPressed: () => Navigator.pushNamed(
                                   context,
                                   AppRoutes.liveDetection,
-                                  arguments: item,
+                                  arguments: DetectionDetailsArgs(hazard: item),
                                 ),
                               ),
                             ],

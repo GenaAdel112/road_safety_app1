@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:road_safety_app/constants/app_assets.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
+import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/widgets/brand_title_widget.dart';
 
@@ -28,6 +29,23 @@ class _SplashTwoScreenState extends State<SplashTwoScreen> {
 
   void _goNext() {
     if (!mounted) return;
+    final appState = AppStateScope.of(context);
+    if (appState.hasRestorableSession) {
+      final savedTab = appState.currentTabIndex;
+      final savedSubRoute = appState.restorableSubRoute;
+      Navigator.pushNamedAndRemoveUntil(
+        context,
+        AppRoutes.mainShell,
+        (_) => false,
+        arguments: savedTab,
+      );
+      if (savedSubRoute != null &&
+          AppRoutes.isRestorableSubRoute(savedSubRoute)) {
+        appState.clearRestorableSubRoute();
+        Navigator.pushNamed(context, savedSubRoute);
+      }
+      return;
+    }
     Navigator.pushReplacementNamed(context, AppRoutes.welcome);
   }
 

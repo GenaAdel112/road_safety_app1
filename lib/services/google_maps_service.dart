@@ -141,6 +141,53 @@ class GoogleMapsService {
     }
   }
 
+  /// Reverse-geocodes GPS coordinates into a short readable address (Nominatim).
+  static Future<String?> reverseGeocode(double lat, double lng) async {
+    try {
+      final uri = Uri.https(
+        'nominatim.openstreetmap.org',
+        '/reverse',
+        {
+          'lat': lat.toStringAsFixed(6),
+          'lon': lng.toStringAsFixed(6),
+          'format': 'json',
+          'zoom': '17',
+          'addressdetails': '1',
+        },
+      );
+      final data = await _getJsonDynamic(uri);
+      if (data is! Map<String, dynamic>) return null;
+      final addr = data['address'];
+      if (addr is Map<String, dynamic>) {
+        final parts = <String>[
+          if ((addr['road'] ?? '').toString().trim().isNotEmpty)
+            addr['road'].toString().trim(),
+          if ((addr['suburb'] ?? addr['neighbourhood'] ?? addr['quarter'] ?? '')
+              .toString()
+              .trim()
+              .isNotEmpty)
+            (addr['suburb'] ?? addr['neighbourhood'] ?? addr['quarter'])
+                .toString()
+                .trim(),
+          if ((addr['city'] ?? addr['town'] ?? addr['state'] ?? '')
+              .toString()
+              .trim()
+              .isNotEmpty)
+            (addr['city'] ?? addr['town'] ?? addr['state']).toString().trim(),
+        ];
+        if (parts.isNotEmpty) return parts.take(3).join(', ');
+      }
+      final display = (data['display_name'] ?? '').toString().trim();
+      if (display.isNotEmpty) {
+        return display.split(',').take(3).map((e) => e.trim()).join(', ');
+      }
+      return null;
+    } catch (e) {
+      debugPrint('Nominatim reverseGeocode error: $e');
+      return null;
+    }
+  }
+
   /// Fetches real driving routes + alternatives from OSRM open-source router.
   static Future<List<MapsRouteOption>> fetchDirections({
     required LatLng origin,

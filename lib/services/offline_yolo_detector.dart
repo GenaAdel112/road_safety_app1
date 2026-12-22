@@ -43,7 +43,7 @@ class OfflineYoloDetector {
 
   static Future<List<AiModelDetection>> detectFromFile(
     String imagePath, {
-    double confThreshold = 0.25,
+    double confThreshold = 0.55,
   }) async {
     await ensureInitialized();
     final session = _session;

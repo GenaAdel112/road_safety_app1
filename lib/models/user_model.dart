@@ -67,4 +67,37 @@ class UserModel {
       approvedCount: approvedCount ?? this.approvedCount,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'fullName': fullName,
+        'email': email,
+        'phoneNumber': phoneNumber,
+        'dateOfBirth': dateOfBirth,
+        'city': city,
+        'avatarAssetPath': avatarAssetPath,
+        'score': score,
+        'monthlyVerified': monthlyVerified,
+        'monthlyProgress': monthlyProgress,
+        'postsCount': postsCount,
+        'likesLabel': likesLabel,
+        'approvedCount': approvedCount,
+      };
+
+  factory UserModel.fromJson(Map<String, dynamic> j) => UserModel(
+        id: (j['id'] ?? '').toString(),
+        fullName: (j['fullName'] ?? 'Your Name').toString(),
+        email: (j['email'] ?? '').toString(),
+        phoneNumber: (j['phoneNumber'] ?? '').toString(),
+        dateOfBirth: (j['dateOfBirth'] ?? '').toString(),
+        city: (j['city'] ?? 'Aswan').toString(),
+        password: '',
+        avatarAssetPath: j['avatarAssetPath']?.toString(),
+        score: (j['score'] as num?)?.toInt() ?? 0,
+        monthlyVerified: (j['monthlyVerified'] as num?)?.toInt() ?? 0,
+        monthlyProgress: (j['monthlyProgress'] as num?)?.toDouble() ?? 0.0,
+        postsCount: (j['postsCount'] as num?)?.toInt() ?? 0,
+        likesLabel: (j['likesLabel'] ?? '0').toString(),
+        approvedCount: (j['approvedCount'] as num?)?.toInt() ?? 0,
+      );
 }

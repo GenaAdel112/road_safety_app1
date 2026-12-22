@@ -6,6 +6,8 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:road_safety_app/config/api_config.dart';
 import 'package:road_safety_app/data/api_road_safety_repository.dart';
+import 'package:road_safety_app/models/community_post_model.dart';
+import 'package:road_safety_app/models/hazard_model.dart';
 import 'package:road_safety_app/services/offline_yolo_detector.dart';
 
 class AiModelDetection {
@@ -55,26 +57,55 @@ class DeploymentAiService {
     }
   }
 
-  /// Sends a captured road frame to the Deployment YOLO11n model (and optional
-  /// Python `/predict` API) inside a background Isolate and logs confirmed
-  /// hazards to MongoDB. Set [allowOutsideMap] = true when invoked explicitly
-  /// from the Dashboard Vision Scanner.
   static Future<List<AiModelDetection>> detectFrame({
     required String imageBase64,
     required double latitude,
     required double longitude,
     String? imagePath,
     ApiRoadSafetyRepository? api,
-    double confThreshold = 0.25,
+    double confThreshold = 0.55,
     bool allowOutsideMap = false,
   }) async {
-    if (!_isMapActive && !allowOutsideMap) return const [];
+    final result = await detectFrameAndCreatePost(
+      imageBase64: imageBase64,
+      latitude: latitude,
+      longitude: longitude,
+      imagePath: imagePath,
+      api: api,
+      confThreshold: confThreshold,
+      allowOutsideMap: allowOutsideMap,
+      createPost: false,
+    );
+    return result.detections;
+  }
+
+  /// Runs YOLO11n inference and, ONLY if a real hazard (>= [confThreshold]) is
+  /// detected, atomically persists a pending Hazard + pending Community Post.
+  static Future<
+      ({
+        List<AiModelDetection> detections,
+        HazardModel? hazard,
+        CommunityPostModel? post,
+      })> detectFrameAndCreatePost({
+    required String imageBase64,
+    required double latitude,
+    required double longitude,
+    String? imagePath,
+    ApiRoadSafetyRepository? api,
+    double confThreshold = 0.55,
+    bool allowOutsideMap = false,
+    bool createPost = true,
+    String? locationLabel,
+    String? hazardTypeOverride,
+  }) async {
+    if (!_isMapActive && !allowOutsideMap) {
+      return (detections: const <AiModelDetection>[], hazard: null, post: null);
+    }
 
     try {
       List<AiModelDetection> detections = const [];
 
-      // 1. Primary: Run on-device offline YOLO11n (last.onnx) so any user
-      // can detect hazards anywhere without needing a local server.
+      // 1. Primary: Run on-device offline YOLO11n (last.onnx)
       if (imagePath != null && imagePath.isNotEmpty) {
         detections = await OfflineYoloDetector.detectFromFile(
           imagePath,
@@ -122,45 +153,66 @@ class DeploymentAiService {
                   (d['estimated_severity'] ?? 'medium').toString(),
               modelName: modelName,
             );
-          }).toList();
+          }).where((d) => d.confidence >= confThreshold).toList();
         }
       }
 
-      // Persist confirmed detections to MongoDB
+      if (detections.isEmpty) {
+        return (detections: const <AiModelDetection>[], hazard: null, post: null);
+      }
+
+      HazardModel? createdHazard;
+      CommunityPostModel? createdPost;
+
+      // Persist confirmed detection + pending Hazard + pending Post atomically
       if ((_isMapActive || allowOutsideMap) &&
           api != null &&
           api.client.hasToken) {
+        final top = detections.first;
+        final resolvedType =
+            (hazardTypeOverride == 'pothole' || hazardTypeOverride == 'speed_bump')
+                ? hazardTypeOverride!
+                : top.hazardType;
+        final isPothole = resolvedType == 'pothole';
+        final label = isPothole ? 'Pothole' : 'Speed Bump';
+        final coordsText =
+            '${latitude.toStringAsFixed(4)}, ${longitude.toStringAsFixed(4)}';
+        final locText = (locationLabel != null && locationLabel.trim().isNotEmpty)
+            ? locationLabel.trim()
+            : 'Live GPS ($coordsText)';
+
         final sid = _activeSessionId ??
             await api.startDetectionSession(
               'Mobile-Vision-${DateTime.now().millisecondsSinceEpoch}',
             );
         if (sid != null) {
-          for (final det in detections) {
-            unawaited(
-              api
-                  .logDetection(
-                    sessionId: sid,
-                    latitude: latitude,
-                    longitude: longitude,
-                    detectedHazardType: det.hazardType,
-                    confidenceScore: det.confidence,
-                    estimatedSeverity: det.estimatedSeverity,
-                    modelName: det.modelName,
-                    distanceFromVehicle: 35,
-                    imageUrl: imageBase64,
-                  )
-                  .catchError((_) => <String, dynamic>{}),
-            );
-          }
+          final res = await api.logDetection(
+            sessionId: sid,
+            latitude: latitude,
+            longitude: longitude,
+            detectedHazardType: resolvedType,
+            confidenceScore: top.confidence,
+            estimatedSeverity: top.estimatedSeverity,
+            modelName: top.modelName,
+            distanceFromVehicle: 35,
+            imageUrl: imageBase64,
+            createPost: createPost,
+            postContent:
+                'AI Live Detection (${top.confidencePercent}%): $label detected at $locText.',
+            postLocation: locText,
+            hazardTag: isPothole ? 'Pothole' : 'Speed bump',
+          );
+          createdHazard = api.tryMapHazard(res['hazard']);
+          createdPost = api.tryMapPost(res['post']);
           if (!_isMapActive) {
             unawaited(api.endDetectionSession(sid));
           }
         }
       }
-      return detections;
+      return (detections: detections, hazard: createdHazard, post: createdPost);
     } catch (e) {
       debugPrint('Deployment AI predict skipped: $e');
-      return const [];
+      return (detections: const <AiModelDetection>[], hazard: null, post: null);
     }
   }
 }

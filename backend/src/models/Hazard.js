@@ -30,11 +30,14 @@ const hazardSchema = new mongoose.Schema(
     verificationSource: { type: String, trim: true, maxlength: 120, default: 'Community report' },
     confidencePercent: { type: Number, min: 0, max: 100 },
     modelName: { type: String, trim: true, maxlength: 80 },
+    post: { type: mongoose.Schema.Types.ObjectId, ref: 'Post' },
   },
   { timestamps: true }
 );
 
 hazardSchema.plugin(geoPlugin);
 hazardSchema.index({ hazardStatus: 1, hazardType: 1 });
+hazardSchema.index({ hazardStatus: 1, updatedAt: -1 });
+hazardSchema.index({ updatedAt: -1 });
 
 module.exports = mongoose.model('Hazard', hazardSchema);

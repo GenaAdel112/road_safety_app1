@@ -53,7 +53,7 @@ router.get('/', authenticate, requireAdmin, asyncHandler(async (req, res) => {
   const status = oneOf(req.query.status || 'pending', C.REVIEW_STATUS, 'status');
   const { limit, skip } = parsePage(req.query);
   const reports = await HazardReport.find({ reportStatus: status })
-    .sort({ createdAt: 1 }).skip(skip).limit(limit).populate('user', 'fullName username reputationScore');
+    .sort({ createdAt: 1 }).skip(skip).limit(limit).populate('user', 'fullName username reputationScore').lean();
   res.json({ reports });
 }));
 

@@ -1,16 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/models/community_post_model.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/screens/community/community_share_sheet.dart';
+import 'package:road_safety_app/screens/map/live_detection_result_screen.dart';
+import 'package:road_safety_app/services/google_maps_service.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
+import 'package:road_safety_app/utils/app_feedback.dart';
 import 'package:road_safety_app/utils/media_picker_helper.dart';
 import 'package:road_safety_app/widgets/app_asset_image.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
 import 'package:road_safety_app/widgets/community_post_card.dart';
-
 
 class CommunityScreen extends StatefulWidget {
   const CommunityScreen({super.key});
@@ -22,14 +27,38 @@ class CommunityScreen extends StatefulWidget {
 class _CommunityScreenState extends State<CommunityScreen> {
   static const List<String> _filterKeys = [
     'near_me',
-    'potholes',
-    'ai_verified',
     'all',
+    'potholes',
+    'speed_bumps',
+    'approved',
+    'pending',
   ];
 
   final _searchController = TextEditingController();
+  final Map<String, GlobalKey> _postKeys = <String, GlobalKey>{};
   String _selectedFilterKey = 'near_me';
   String _searchQuery = '';
+  String? _highlightedPostId;
+  double? _userLat;
+  double? _userLng;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadUserCoords());
+  }
+
+  Future<void> _loadUserCoords() async {
+    try {
+      final pos = await GoogleMapsService.getCurrentLocation();
+      if (mounted) {
+        setState(() {
+          _userLat = pos.latitude;
+          _userLng = pos.longitude;
+        });
+      }
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -40,17 +69,55 @@ class _CommunityScreenState extends State<CommunityScreen> {
   String _filterLabel(String key, bool ar) {
     return switch (key) {
       'near_me' => AppStrings.byBool(ar, 'Near me', 'بالقرب مني'),
+      'all' => AppStrings.byBool(ar, 'All', 'الكل'),
       'potholes' => AppStrings.byBool(ar, 'Potholes', 'حفر'),
-      'ai_verified' => AppStrings.byBool(ar, 'AI verified', 'موثق بالذكاء'),
+      'speed_bumps' => AppStrings.byBool(ar, 'Speed bumps', 'مطبات صناعية'),
+      'approved' => AppStrings.byBool(ar, 'Approved', 'معتمدة'),
+      'pending' => AppStrings.byBool(ar, 'Pending approve', 'بانتظار الموافقة'),
       _ => AppStrings.byBool(ar, 'All', 'الكل'),
     };
   }
 
-  List<CommunityPostModel> _filterPosts(List<CommunityPostModel> all) {
-    return all.where((post) {
+  bool _isNearMe(CommunityPostModel post, String userCity) {
+    if (_userLat != null &&
+        _userLng != null &&
+        post.latitude != null &&
+        post.longitude != null) {
+      final meters = Geolocator.distanceBetween(
+        _userLat!,
+        _userLng!,
+        post.latitude!,
+        post.longitude!,
+      );
+      return meters <= 5000; // within 5 km
+    }
+    if (userCity.trim().isNotEmpty &&
+        post.location.toLowerCase().contains(userCity.trim().toLowerCase())) {
+      return true;
+    }
+    // Include starter/local GPS posts when coordinates are unavailable
+    return post.latitude == null ||
+        post.location.toLowerCase().contains('aswan') ||
+        post.location.toLowerCase().contains('nagaa');
+  }
+
+  List<CommunityPostModel> _filterPosts(
+    List<CommunityPostModel> all,
+    String userCity,
+  ) {
+    final filtered = all.where((post) {
+      final tagLower = post.tag.toLowerCase();
+      final typeLower = (post.hazardType ?? '').toLowerCase();
+      final statusLower = post.status.toLowerCase();
+
       final matchesFilter = switch (_selectedFilterKey) {
-        'potholes' => post.tag.toLowerCase().contains('pothole'),
-        'ai_verified' => post.isAiVerified || post.tag == 'AI verified',
+        'near_me' => _isNearMe(post, userCity),
+        'potholes' =>
+          tagLower.contains('pothole') || typeLower.contains('pothole'),
+        'speed_bumps' =>
+          tagLower.contains('speed') || typeLower.contains('speed'),
+        'approved' => statusLower == 'approved',
+        'pending' => statusLower == 'pending',
         _ => true,
       };
       if (!matchesFilter) return false;
@@ -65,6 +132,36 @@ class _CommunityScreenState extends State<CommunityScreen> {
           post.tag.toLowerCase().contains(q) ||
           (post.tagAr?.toLowerCase().contains(q) ?? false);
     }).toList();
+
+    if (_selectedFilterKey == 'near_me' &&
+        _userLat != null &&
+        _userLng != null) {
+      filtered.sort((a, b) {
+        final dA = (a.latitude != null && a.longitude != null)
+            ? Geolocator.distanceBetween(
+                _userLat!, _userLng!, a.latitude!, a.longitude!)
+            : double.infinity;
+        final dB = (b.latitude != null && b.longitude != null)
+            ? Geolocator.distanceBetween(
+                _userLat!, _userLng!, b.latitude!, b.longitude!)
+            : double.infinity;
+        return dA.compareTo(dB);
+      });
+    }
+    return filtered;
+  }
+
+  void _openPostDetails(AppState appState, CommunityPostModel post) {
+    final linkedHazard = appState.hazards
+        .where((h) =>
+            (post.hazardId != null && h.id == post.hazardId) ||
+            h.postId == post.id)
+        .firstOrNull;
+    Navigator.pushNamed(
+      context,
+      AppRoutes.liveDetection,
+      arguments: DetectionDetailsArgs(post: post, hazard: linkedHazard),
+    );
   }
 
   @override
@@ -72,7 +169,28 @@ class _CommunityScreenState extends State<CommunityScreen> {
     final appState = AppStateScope.of(context);
     final ar = appState.isArabicHint;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final posts = _filterPosts(appState.posts);
+
+    // Handle "View Community" deep link from Map hazard node
+    final focusId = appState.focusedCommunityPostId;
+    if (focusId != null) {
+      _highlightedPostId = focusId;
+      _selectedFilterKey = 'all';
+      appState.clearFocusedCommunityPost();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final key = _postKeys[focusId];
+        final ctx = key?.currentContext;
+        if (ctx != null) {
+          Scrollable.ensureVisible(
+            ctx,
+            duration: const Duration(milliseconds: 350),
+            alignment: 0.15,
+          );
+        }
+      });
+    }
+
+    final posts = _filterPosts(appState.posts, appState.user.city);
 
     return Container(
       color: isDark ? AppColors.scaffoldDark : AppColors.communitySurface,
@@ -179,7 +297,10 @@ class _CommunityScreenState extends State<CommunityScreen> {
                       return AppFilterChip(
                         label: _filterLabel(key, ar),
                         isSelected: _selectedFilterKey == key,
-                        onTap: () => setState(() => _selectedFilterKey = key),
+                        onTap: () => setState(() {
+                          _selectedFilterKey = key;
+                          _highlightedPostId = null;
+                        }),
                       );
                     },
                   ),
@@ -190,7 +311,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
           const SizedBox(height: 12),
           Expanded(
             child: RefreshIndicator(
-              onRefresh: () => appState.refreshCommunityFeed(),
+              onRefresh: () => appState.refreshCommunityFeed(force: true),
               child: posts.isEmpty
                   ? ListView(
                       physics: const AlwaysScrollableScrollPhysics(),
@@ -216,8 +337,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
                                     appState.isSyncing
                                         ? AppStrings.byBool(
                                             ar,
-                                            'Loading posts from MongoDB...',
-                                            'جاري تحميل المنشورات من قاعدة البيانات...',
+                                            'Loading community updates...',
+                                            'جاري تحميل تحديثات المجتمع...',
                                           )
                                         : (_searchQuery.trim().isNotEmpty
                                             ? AppStrings.byBool(
@@ -227,8 +348,8 @@ class _CommunityScreenState extends State<CommunityScreen> {
                                               )
                                             : AppStrings.byBool(
                                                 ar,
-                                                'No community posts yet',
-                                                'لا توجد منشورات بعد',
+                                                'No posts match this filter yet',
+                                                'لا توجد منشورات تطابق هذا الفلتر بعد',
                                               )),
                                     style: AppTextStyles.cardTitle.copyWith(
                                       color: isDark
@@ -238,17 +359,12 @@ class _CommunityScreenState extends State<CommunityScreen> {
                                   ),
                                   const SizedBox(height: 6),
                                   Text(
-                                    appState.lastSyncError != null
-                                        ? AppStrings.byBool(
-                                            ar,
-                                            'Pull down to retry connecting to MongoDB.',
-                                            'اسحب للأسفل لإعادة الاتصال بقاعدة البيانات.',
-                                          )
-                                        : AppStrings.byBool(
-                                            ar,
-                                            'Be the first to share a road update or pull to refresh.',
-                                            'كن أول من يشارك تحديثًا للطريق أو اسحب للتحديث.',
-                                          ),
+                                    appState.lastSyncError ??
+                                        AppStrings.byBool(
+                                          ar,
+                                          'Be the first to share a road update or pull to refresh.',
+                                          'كن أول من يشارك تحديثًا للطريق أو اسحب للتحديث.',
+                                        ),
                                     textAlign: TextAlign.center,
                                     style: AppTextStyles.bodySmall,
                                   ),
@@ -266,145 +382,129 @@ class _CommunityScreenState extends State<CommunityScreen> {
                       separatorBuilder: (_, _) => const SizedBox(height: 12),
                       itemBuilder: (context, index) {
                         final post = posts[index];
+                        final itemKey =
+                            _postKeys.putIfAbsent(post.id, () => GlobalKey());
                         final isMine = !appState.isAuthenticated ||
                             (appState.user.id.isNotEmpty &&
                                 post.authorId == appState.user.id);
-                        return CommunityPostCard(
-                          post: post,
-                          onLikeTap: () async {
-                            final ok =
-                                await appState.toggleLikePostAsync(post.id);
-                            if (!ok && context.mounted) {
-                              ScaffoldMessenger.of(context)
-                                ..hideCurrentSnackBar()
-                                ..showSnackBar(
-                                  SnackBar(
-                                    backgroundColor: AppColors.accentRed,
-                                    content: Text(
-                                      ar
-                                          ? 'تعذر حفظ الإعجاب في قاعدة البيانات'
-                                          : 'Failed to save like to database',
-                                    ),
-                                  ),
+                        return KeyedSubtree(
+                          key: itemKey,
+                          child: CommunityPostCard(
+                            post: post,
+                            isHighlighted: _highlightedPostId == post.id,
+                            onCardTap: () => _openPostDetails(appState, post),
+                            onImageTap: () => _openPostDetails(appState, post),
+                            onLikeTap: () async {
+                              final ok =
+                                  await appState.toggleLikePostAsync(post.id);
+                              if (!ok && context.mounted) {
+                                AppFeedback.showError(
+                                  context,
+                                  ar
+                                      ? 'تعذر حفظ الإعجاب. حاول مرة أخرى.'
+                                      : 'Could not save like. Please try again.',
                                 );
-                            }
-                          },
-                          onApproveTap: () async {
-                            if (appState.isAuthenticated &&
-                                appState.user.id.isNotEmpty &&
-                                post.authorId == appState.user.id) {
-                              ScaffoldMessenger.of(context)
-                                ..hideCurrentSnackBar()
-                                ..showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      ar
-                                          ? 'لا يمكنك منح نقاط لمنشورك الخاص'
-                                          : 'You cannot give score to your own post',
-                                    ),
-                                  ),
+                              }
+                            },
+                            onApproveTap: () async {
+                              if (appState.isAuthenticated &&
+                                  appState.user.id.isNotEmpty &&
+                                  post.authorId == appState.user.id) {
+                                AppFeedback.showWarning(
+                                  context,
+                                  ar
+                                      ? 'لا يمكنك منح نقاط لمنشورك الخاص.'
+                                      : 'You cannot give score to your own post.',
                                 );
-                              return;
-                            }
-                            final ok =
-                                await appState.toggleApprovePostAsync(post.id);
-                            if (!ok && context.mounted) {
-                              ScaffoldMessenger.of(context)
-                                ..hideCurrentSnackBar()
-                                ..showSnackBar(
-                                  SnackBar(
-                                    backgroundColor: AppColors.accentRed,
-                                    content: Text(
-                                      ar
-                                          ? 'تعذر حفظ التقييم في قاعدة البيانات'
-                                          : 'Failed to save score reaction',
-                                    ),
-                                  ),
+                                return;
+                              }
+                              final ok = await appState
+                                  .toggleApprovePostAsync(post.id);
+                              if (!ok && context.mounted) {
+                                AppFeedback.showError(
+                                  context,
+                                  ar
+                                      ? 'تعذر حفظ التقييم. حاول مرة أخرى.'
+                                      : 'Could not save score reaction.',
                                 );
-                            }
-                          },
-                          onShareTap: () => CommunityShareSheet.show(
-                            context,
-                            postId: post.id,
-                            postDescription: ar
-                                ? (post.descriptionAr ?? post.description)
-                                : post.description,
-                          ),
-                          onImageTap: () => Navigator.pushNamed(
-                            context,
-                            AppRoutes.liveDetection,
-                          ),
-                          onEditTap: !isMine
-                              ? null
-                              : () => showModalBottomSheet<void>(
-                                    context: context,
-                                    isScrollControlled: true,
-                                    backgroundColor: isDark
-                                        ? AppColors.cardDark
-                                        : AppColors.white,
-                                    shape: const RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.vertical(
-                                        top: Radius.circular(22),
+                              }
+                            },
+                            onShareTap: () => CommunityShareSheet.show(
+                              context,
+                              postId: post.id,
+                              postDescription: ar
+                                  ? (post.descriptionAr ?? post.description)
+                                  : post.description,
+                            ),
+                            onEditTap: !isMine
+                                ? null
+                                : () => showModalBottomSheet<void>(
+                                      context: context,
+                                      isScrollControlled: true,
+                                      backgroundColor: isDark
+                                          ? AppColors.cardDark
+                                          : AppColors.white,
+                                      shape: const RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.vertical(
+                                          top: Radius.circular(22),
+                                        ),
+                                      ),
+                                      builder: (_) => _EditPostSheet(
+                                        post: post,
+                                        ar: ar,
                                       ),
                                     ),
-                                    builder: (_) => _EditPostSheet(
-                                      post: post,
-                                      ar: ar,
-                                    ),
-                                  ),
-                          onDeleteTap: !isMine
-                              ? null
-                              : () async {
-                                  final confirm = await showDialog<bool>(
-                                    context: context,
-                                    builder: (ctx) => AlertDialog(
-                                      title: Text(ar
-                                          ? 'حذف المنشور'
-                                          : 'Delete Post'),
-                                      content: Text(
-                                        ar
-                                            ? 'هل أنت متأكد من حذف هذا المنشور؟'
-                                            : 'Are you sure you want to delete this post?',
-                                      ),
-                                      actions: [
-                                        TextButton(
-                                          onPressed: () =>
-                                              Navigator.pop(ctx, false),
-                                          child: Text(ar ? 'إلغاء' : 'Cancel'),
+                            onDeleteTap: !isMine
+                                ? null
+                                : () async {
+                                    final confirm = await showDialog<bool>(
+                                      context: context,
+                                      builder: (ctx) => AlertDialog(
+                                        title: Text(ar
+                                            ? 'حذف المنشور'
+                                            : 'Delete Post'),
+                                        content: Text(
+                                          ar
+                                              ? 'هل أنت متأكد من حذف هذا المنشور؟'
+                                              : 'Are you sure you want to delete this post?',
                                         ),
-                                        TextButton(
-                                          onPressed: () =>
-                                              Navigator.pop(ctx, true),
-                                          child: Text(ar ? 'حذف' : 'Delete'),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                  if (confirm == true) {
-                                    final ok = await appState
-                                        .deleteCommunityPostAsync(post.id);
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(context)
-                                        ..hideCurrentSnackBar()
-                                        ..showSnackBar(
-                                          SnackBar(
-                                            backgroundColor: ok
-                                                ? AppColors.verifiedGreen
-                                                : AppColors.accentRed,
-                                            content: Text(
-                                              ok
-                                                  ? (ar
-                                                      ? 'تم حذف المنشور بنجاح!'
-                                                      : 'Post deleted successfully!')
-                                                  : (ar
-                                                      ? 'فشل حذف المنشور.'
-                                                      : 'Failed to delete post.'),
-                                            ),
+                                        actions: [
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, false),
+                                            child: Text(ar ? 'إلغاء' : 'Cancel'),
                                           ),
-                                        );
+                                          TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, true),
+                                            child: Text(ar ? 'حذف' : 'Delete'),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                    if (confirm == true) {
+                                      final ok = await appState
+                                          .deleteCommunityPostAsync(post.id);
+                                      if (context.mounted) {
+                                        if (ok) {
+                                          AppFeedback.showSuccess(
+                                            context,
+                                            ar
+                                                ? 'تم حذف المنشور بنجاح!'
+                                                : 'Post deleted successfully!',
+                                          );
+                                        } else {
+                                          AppFeedback.showError(
+                                            context,
+                                            ar
+                                                ? 'تعذر حذف المنشور.'
+                                                : 'Failed to delete post.',
+                                          );
+                                        }
+                                      }
                                     }
-                                  }
-                                },
+                                  },
+                          ),
                         );
                       },
                     ),
@@ -468,22 +568,21 @@ class _EditPostSheetState extends State<_EditPostSheet> {
     if (!mounted) return;
     setState(() => _saving = false);
     Navigator.pop(context);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          backgroundColor: ok ? AppColors.verifiedGreen : AppColors.accentRed,
-          content: Text(
-            ok
-                ? (widget.ar
-                    ? 'تم تعديل المنشور وحفظه بنجاح!'
-                    : 'Post updated successfully!')
-                : (widget.ar
-                    ? 'فشل تعديل المنشور. حاول مرة أخرى.'
-                    : 'Failed to update post. Please try again.'),
-          ),
-        ),
+    if (ok) {
+      AppFeedback.showSuccess(
+        context,
+        widget.ar
+            ? 'تم تعديل المنشور وحفظه بنجاح!'
+            : 'Post updated successfully!',
       );
+    } else {
+      AppFeedback.showError(
+        context,
+        widget.ar
+            ? 'فشل تعديل المنشور. حاول مرة أخرى.'
+            : 'Failed to update post. Please try again.',
+      );
+    }
   }
 
   @override

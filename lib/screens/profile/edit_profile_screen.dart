@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:road_safety_app/data/api_client.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
+import 'package:road_safety_app/utils/app_feedback.dart';
 import 'package:road_safety_app/utils/app_validators.dart';
 import 'package:road_safety_app/widgets/app_asset_image.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
@@ -81,27 +81,27 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       city: _cityController.text,
     );
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          backgroundColor: ok ? AppColors.verifiedGreen : AppColors.accentRed,
-          content: Text(
-            ok
-                ? AppStrings.byBool(
-                    ar,
-                    'Profile updated successfully!',
-                    'تم تحديث الملف الشخصي بنجاح!',
-                  )
-                : AppStrings.byBool(
-                    ar,
-                    'Failed to update profile in database.',
-                    'فشل تحديث الملف الشخصي في قاعدة البيانات.',
-                  ),
-          ),
+    if (ok) {
+      AppFeedback.showSuccess(
+        context,
+        AppStrings.byBool(
+          ar,
+          'Profile updated successfully!',
+          'تم تحديث الملف الشخصي بنجاح!',
         ),
       );
-    if (ok) Navigator.pop(context);
+      Navigator.pop(context);
+    } else {
+      AppFeedback.showError(
+        context,
+        AppStateScope.of(context).lastActionError ??
+            AppStrings.byBool(
+              ar,
+              'Failed to update profile. Please try again.',
+              'فشل تحديث الملف الشخصي. يرجى المحاولة مرة أخرى.',
+            ),
+      );
+    }
   }
 
   @override
@@ -236,40 +236,15 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
       );
       if (!mounted) return;
       Navigator.pop(context);
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.verifiedGreen,
-            content: Text(
-              ar
-                  ? 'تم تغيير كلمة المرور بنجاح!'
-                  : 'Password updated successfully!',
-            ),
-          ),
-        );
-    } on ApiException catch (e) {
+      AppFeedback.showSuccess(
+        context,
+        ar
+            ? 'تم تغيير كلمة المرور بنجاح!'
+            : 'Password updated successfully!',
+      );
+    } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.accentRed,
-            content: Text(e.message),
-          ),
-        );
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.accentRed,
-            content: Text(
-              ar ? 'فشل تحديث كلمة المرور.' : 'Failed to update password.',
-            ),
-          ),
-        );
+      AppFeedback.showFromError(context, e, isArabic: ar);
     } finally {
       if (mounted) setState(() => _submitting = false);
     }

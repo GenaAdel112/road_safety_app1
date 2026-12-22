@@ -6,6 +6,7 @@ import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
+import 'package:road_safety_app/utils/app_feedback.dart';
 
 /// Top bar matching the Figma "Title / Large" header across main & detail pages.
 class RoadSafetyAppBar extends StatelessWidget {
@@ -74,18 +75,13 @@ class RoadSafetyAppBar extends StatelessWidget {
             ),
             onPressed: () {
               appState.toggleLanguageHint();
-              ScaffoldMessenger.of(context)
-                ..hideCurrentSnackBar()
-                ..showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      appState.isArabicHint
-                          ? 'تم تحويل لغة التطبيق إلى العربية'
-                          : 'App language switched to English',
-                    ),
-                    duration: const Duration(seconds: 2),
-                  ),
-                );
+              AppFeedback.showInfo(
+                context,
+                appState.isArabicHint
+                    ? 'تم تحويل لغة التطبيق إلى العربية'
+                    : 'App language switched to English',
+                duration: const Duration(seconds: 2),
+              );
             },
             icon: Image.asset(
               AppAssets.iconTranslate,

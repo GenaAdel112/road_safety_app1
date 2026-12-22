@@ -21,6 +21,7 @@ import 'package:road_safety_app/services/route_hazard_graph.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
+import 'package:road_safety_app/utils/app_feedback.dart';
 import 'package:road_safety_app/utils/media_picker_helper.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
 import 'package:road_safety_app/widgets/hazard_pin_widget.dart';
@@ -164,19 +165,14 @@ class _MainMapScreenState extends State<MainMapScreen> {
     HazardAlertSound.playFiveSecondAlert();
     final ar = appState.isArabicHint;
     final dist = match.distanceMeters.round();
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          duration: const Duration(seconds: 5),
-          backgroundColor: AppColors.accentRed,
-          content: Text(
-            ar
-                ? 'تحذير: ${match.hazard.localizedType(true)} على بعد $dist متر!'
-                : 'Alert: ${match.hazard.type} ahead in $dist m!',
-          ),
-        ),
-      );
+    AppFeedback.showError(
+      context,
+      ar
+          ? 'تحذير: ${match.hazard.localizedType(true)} على بعد $dist متر!'
+          : '${match.hazard.type} ahead in $dist m — slow down!',
+      title: ar ? 'خطر قريب على الطريق' : 'Nearby Road Hazard',
+      duration: const Duration(seconds: 5),
+    );
   }
 
   Future<void> _toggleCameraSplit() async {
@@ -187,19 +183,14 @@ class _MainMapScreenState extends State<MainMapScreen> {
       return;
     }
     if (!appState.visionDetection) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              AppStrings.byBool(
-                ar,
-                'Enable Vision Detection in Settings first.',
-                'فعّل كشف الرؤية من الإعدادات أولاً.',
-              ),
-            ),
-          ),
-        );
+      AppFeedback.showWarning(
+        context,
+        AppStrings.byBool(
+          ar,
+          'Enable Vision Detection in Settings first.',
+          'فعّل كشف الرؤية من الإعدادات أولاً.',
+        ),
+      );
       return;
     }
     setState(() {
@@ -289,22 +280,33 @@ class _MainMapScreenState extends State<MainMapScreen> {
         return;
       }
 
-      final detections = await DeploymentAiService.detectFrame(
+      final coordsLabel =
+          '${_currentCenter.latitude.toStringAsFixed(4)}, ${_currentCenter.longitude.toStringAsFixed(4)}';
+      final resolvedAddr = await GoogleMapsService.reverseGeocode(
+        _currentCenter.latitude,
+        _currentCenter.longitude,
+      );
+      final locationLabel = (resolvedAddr != null && resolvedAddr.isNotEmpty)
+          ? resolvedAddr
+          : 'Live GPS ($coordsLabel)';
+
+      final res = await DeploymentAiService.detectFrameAndCreatePost(
         imageBase64: dataUri,
         imagePath: file.path,
         latitude: _currentCenter.latitude,
         longitude: _currentCenter.longitude,
         api: _api,
+        createPost: true,
+        locationLabel: locationLabel,
       );
 
-      if (!mounted || !_isCameraSplitOpen || detections.isEmpty) {
-        // No hazard detected -> auto-remove the captured frame immediately
+      if (!mounted || !_isCameraSplitOpen || res.detections.isEmpty) {
         await _safeDeleteFile(file.path);
         if (mounted) setState(() => _lastDetectionLabel = null);
         return;
       }
 
-      final top = detections.first;
+      final top = res.detections.first;
       final now = DateTime.now();
       final isCooldown = _lastAiReportAt != null &&
           _lastAiHazardType == top.hazardType &&
@@ -323,34 +325,29 @@ class _MainMapScreenState extends State<MainMapScreen> {
       _lastAiReportAt = now;
       _lastAiHazardType = top.hazardType;
 
-      final isPothole = top.hazardType == 'pothole';
-      final hazardTypeLabel = isPothole ? 'Pothole' : 'Speed Bump';
-      final coordsLabel =
-          '${_currentCenter.latitude.toStringAsFixed(4)}, ${_currentCenter.longitude.toStringAsFixed(4)}';
-      final locationLabel = 'Live GPS ($coordsLabel)';
-
       HazardAlertSound.playFiveSecondAlert(force: true);
 
-      // Persist both Map Hazard Report and public Community Post to MongoDB using base64 dataUri
-      await Future.wait([
-        appState.submitHazardReportAsync(
-          hazardType: hazardTypeLabel,
-          location: locationLabel,
-          description:
-              'AI Live Detection (${top.confidencePercent}%): $hazardTypeLabel detected.',
-          imageAssetPath: dataUri,
-          latitude: _currentCenter.latitude,
-          longitude: _currentCenter.longitude,
-        ),
-        appState.addCommunityPostAsync(
+      if (res.hazard != null || res.post != null) {
+        appState.addAtomicAiDetectionResult(
+          hazard: res.hazard,
+          post: res.post,
+        );
+      } else {
+        // Offline / unauthenticated local preview mode
+        final isPothole = top.hazardType == 'pothole';
+        final hazardTypeLabel = isPothole ? 'Pothole' : 'Speed Bump';
+        await appState.addCommunityPostAsync(
           topic: isPothole ? 'Pothole Alert' : 'Speed Bump',
           locationOverride: locationLabel,
           isAiVerified: true,
+          pendingApproval: true,
+          latitude: _currentCenter.latitude,
+          longitude: _currentCenter.longitude,
           description:
-              'Live AI Detection (${top.confidencePercent}%): $hazardTypeLabel detected at $coordsLabel.',
+              'Live AI Detection (${top.confidencePercent}%): $hazardTypeLabel detected at $locationLabel.',
           imageAssetPath: dataUri,
-        ),
-      ]);
+        );
+      }
 
       // Remove temporary local file once encoded and uploaded
       await _safeDeleteFile(file.path);
@@ -377,63 +374,57 @@ class _MainMapScreenState extends State<MainMapScreen> {
     try {
       final dataUri = await MediaPickerHelper.toUploadableUrl(path);
       if (dataUri == null || !mounted) return;
-      final detections = await DeploymentAiService.detectFrame(
+      final coordsLabel =
+          '${_currentCenter.latitude.toStringAsFixed(4)}, ${_currentCenter.longitude.toStringAsFixed(4)}';
+      final resolvedAddr = await GoogleMapsService.reverseGeocode(
+        _currentCenter.latitude,
+        _currentCenter.longitude,
+      );
+      final locationLabel = (resolvedAddr != null && resolvedAddr.isNotEmpty)
+          ? resolvedAddr
+          : 'Live GPS ($coordsLabel)';
+
+      final res = await DeploymentAiService.detectFrameAndCreatePost(
         imageBase64: dataUri,
         imagePath: path,
         latitude: _currentCenter.latitude,
         longitude: _currentCenter.longitude,
         api: _api,
         allowOutsideMap: true,
+        createPost: true,
+        locationLabel: locationLabel,
       );
       if (!mounted) return;
-      if (detections.isEmpty) {
+      if (res.detections.isEmpty) {
         setState(() => _lastDetectionLabel = ar ? 'الطريق سليم' : 'Clear');
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              content: Text(
-                ar
-                    ? 'لم يكتشف الموديل حفر أو مطبات في هذه الصورة.'
-                    : 'No hazards detected by YOLO11n model in this photo.',
-              ),
-            ),
-          );
+        AppFeedback.showInfo(
+          context,
+          ar
+              ? 'لم يكتشف الموديل حفر أو مطبات في هذه الصورة.'
+              : 'No potholes or speed bumps detected in this photo.',
+        );
         await _safeDeleteFile(path);
         return;
       }
 
-      final top = detections.first;
-      final isPothole = top.hazardType == 'pothole';
-      final label = isPothole ? 'Pothole' : 'Speed Bump';
-      final coordsLabel =
-          '${_currentCenter.latitude.toStringAsFixed(4)}, ${_currentCenter.longitude.toStringAsFixed(4)}';
-      final locationLabel = 'Live GPS ($coordsLabel)';
-
+      final top = res.detections.first;
       setState(
         () => _lastDetectionLabel =
             '${top.className} (${top.confidencePercent}%)',
       );
       HazardAlertSound.playFiveSecondAlert(force: true);
-      await Future.wait([
-        appState.submitHazardReportAsync(
-          hazardType: label,
-          location: locationLabel,
-          description:
-              'AI Live Detection (${top.confidencePercent}%): $label detected.',
-          imageAssetPath: dataUri,
-          latitude: _currentCenter.latitude,
-          longitude: _currentCenter.longitude,
-        ),
-        appState.addCommunityPostAsync(
-          topic: isPothole ? 'Pothole Alert' : 'Speed Bump',
-          locationOverride: locationLabel,
-          isAiVerified: true,
-          description:
-              'Live AI Detection (${top.confidencePercent}%): $label detected at $coordsLabel.',
-          imageAssetPath: dataUri,
-        ),
-      ]);
+      if (res.hazard != null || res.post != null) {
+        appState.addAtomicAiDetectionResult(
+          hazard: res.hazard,
+          post: res.post,
+        );
+      }
+      AppFeedback.showSuccess(
+        context,
+        ar
+            ? 'تم رصد ${top.className} (${top.confidencePercent}%) وإضافته قيد المراجعة.'
+            : 'Detected ${top.className} (${top.confidencePercent}%) — added as pending approval.',
+      );
       await _safeDeleteFile(path);
     } finally {
       if (mounted) setState(() => _isAnalyzingFrame = false);
@@ -499,18 +490,18 @@ class _MainMapScreenState extends State<MainMapScreen> {
                   ),
                 ),
                 ...visibleHazards.map((hazard) {
-                  return Marker(
-                    point: osm.LatLng(hazard.latitude, hazard.longitude),
-                    width: 36,
-                    height: 36,
-                    child: HazardPinWidget(
-                      isHighSeverity: hazard.isHighSeverity,
-                      onTap: () => MapHazardDetailsSheet.show(
-                        context,
-                        hazard: hazard,
-                      ),
-                    ),
-                  );
+        return Marker(
+          point: osm.LatLng(hazard.latitude, hazard.longitude),
+          width: 36,
+          height: 36,
+          child: HazardPinWidget(
+            isHighSeverity: hazard.isHighSeverity,
+            onTap: () => MapHazardDetailsSheet.show(
+              context,
+              hazard: hazard,
+            ),
+          ),
+        );
                 }),
               ],
             ),

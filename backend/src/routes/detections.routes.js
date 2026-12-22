@@ -37,13 +37,14 @@ const ownSession = async (req) => {
   return session;
 };
 
-// POST /api/detection/sessions/:id/detections   (AI Detection Model -> hazard)
+// POST /api/detection/sessions/:id/detections   (AI Detection Model -> hazard + optional pending post)
 router.post('/sessions/:id/detections', authenticate, asyncHandler(async (req, res) => {
   const session = await ownSession(req);
   if (session.sessionStatus !== 'active') throw httpError(409, 'Session is not active');
   const data = pick(req.body, [
     'detectedAt', 'latitude', 'longitude', 'detectedHazardType', 'confidenceScore',
     'estimatedSeverity', 'imageUrl', 'distanceFromVehicle', 'modelName',
+    'createPost', 'postContent', 'postLocation', 'hazardTag',
   ]);
   const result = await ingestDetection(session, data);
   res.status(201).json(result);

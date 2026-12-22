@@ -28,5 +28,6 @@ const hazardReportSchema = new mongoose.Schema(
 
 hazardReportSchema.plugin(geoPlugin);
 hazardReportSchema.index({ reportStatus: 1, createdAt: -1 });
+hazardReportSchema.index({ user: 1, createdAt: -1 });
 
 module.exports = mongoose.model('HazardReport', hazardReportSchema);

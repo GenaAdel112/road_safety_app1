@@ -11,6 +11,8 @@ const notificationSchema = new mongoose.Schema(
     severityLabel: { type: String, trim: true, maxlength: 60 },
     relatedHazardTitle: { type: String, trim: true, maxlength: 120 },
     relatedHazardMeta: { type: String, trim: true, maxlength: 160 },
+    hazardId: { type: mongoose.Schema.Types.ObjectId, ref: 'Hazard' },
+    postId: { type: mongoose.Schema.Types.ObjectId, ref: 'Post' },
   },
   { timestamps: { createdAt: true, updatedAt: false } }
 );

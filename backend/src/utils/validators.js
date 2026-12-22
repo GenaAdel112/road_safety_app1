@@ -52,11 +52,23 @@ function calcAge(dob, now = new Date()) {
   if (m < 0 || (m === 0 && now.getDate() < dob.getDate())) age--;
   return age;
 }
+function maxAllowedDob(now = new Date()) {
+  // Strictly older than MIN_DRIVING_AGE (16 years):
+  // e.g., on 22/12/2026, max allowed DOB is 21/12/2010 or older.
+  const cutoff = new Date(Date.UTC(now.getUTCFullYear() - MIN_DRIVING_AGE, now.getUTCMonth(), now.getUTCDate()));
+  cutoff.setUTCDate(cutoff.getUTCDate() - 1);
+  return cutoff;
+}
 function dobError(dob) {
   if (!(dob instanceof Date) || isNaN(dob)) return 'Invalid date of birth';
-  if (dob > new Date()) return 'Date of birth cannot be in the future';
-  const age = calcAge(dob);
-  if (age < MIN_DRIVING_AGE) return `You must be at least ${MIN_DRIVING_AGE} years old (minimum driving licence age)`;
+  const now = new Date();
+  if (dob > now) return 'Date of birth cannot be in the future';
+  const dobDay = new Date(Date.UTC(dob.getUTCFullYear(), dob.getUTCMonth(), dob.getUTCDate()));
+  const cutoff = maxAllowedDob(now);
+  if (dobDay > cutoff) {
+    return `You must be older than ${MIN_DRIVING_AGE} years old to sign up`;
+  }
+  const age = calcAge(dob, now);
   if (age > MAX_AGE) return 'Invalid date of birth';
   return null;
 }

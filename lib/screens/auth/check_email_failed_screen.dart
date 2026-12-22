@@ -5,7 +5,6 @@ import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
 import 'package:road_safety_app/widgets/auth_helpers.dart';
 
-
 class CheckEmailFailedScreen extends StatelessWidget {
   const CheckEmailFailedScreen({super.key});
 
@@ -13,10 +12,15 @@ class CheckEmailFailedScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final ar = AppStateScope.of(context).isArabicHint;
+    final rawArgs = ModalRoute.of(context)?.settings.arguments;
+    final customMsg = rawArgs is Map<String, dynamic>
+        ? rawArgs['message']?.toString()
+        : null;
 
     return CheckEmailTemplate(
-      statusMessage: AppStrings.codeFailed(ar),
+      statusMessage: customMsg ?? AppStrings.codeFailed(ar),
       statusColor: AppColors.logoutRed,
+      confirmLabelOverride: AppStrings.byBool(ar, 'Try Again', 'حاول مرة أخرى'),
       otpSlotBuilder: (index) => RecessedOtpCapsule(
         isHighlighted: index == 2,
         child: index <= 2
@@ -29,22 +33,7 @@ class CheckEmailFailedScreen extends StatelessWidget {
             : const SizedBox.shrink(),
       ),
       onConfirmPressed: () => Navigator.pop(context),
-      onResendPressed: () {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              content: Text(
-                AppStrings.byBool(
-                  ar,
-                  'New 6-digit code sent!',
-                  'تم إرسال رمز جديد مكون من 6 أرقام!',
-                ),
-              ),
-            ),
-          );
-        Navigator.pop(context);
-      },
+      onResendPressed: () => Navigator.pop(context),
     );
   }
 }

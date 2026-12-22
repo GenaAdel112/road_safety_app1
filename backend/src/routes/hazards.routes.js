@@ -1,22 +1,26 @@
 const router = require('express').Router();
-const { Hazard, HazardReport, Verification, UserRoute, Detection, User } = require('../models');
+const { Hazard, HazardReport, Verification, UserRoute, Detection, User, Post } = require('../models');
 const { authenticate, requireAdmin } = require('../middleware/auth');
 const { asyncHandler, httpError, pick, parsePage, requireId, oneOf } = require('../utils/http');
 const C = require('../config/constants');
 const { submitVerification, findNearbyHazards } = require('../services/hazard.service');
 const { notifyUsers } = require('../services/notification.service');
 
-// Helper to decorate hazards with user's favorite, vote state & latest AI detection model info
+// Helper to decorate hazards with user's favorite, vote state, linked post & latest AI detection model info
 async function attachUserState(hazards, user) {
+  if (!hazards.length) return [];
   const favSet = new Set((user.favoriteHazards || []).map(String));
   const ids = hazards.map((h) => h._id);
-  const [votes, detections] = await Promise.all([
-    Verification.find({ user: user._id, hazard: { $in: ids } }).lean(),
+  const [votes, detections, linkedPosts] = await Promise.all([
+    Verification.find({ user: user._id, hazard: { $in: ids } }).select('hazard verificationChoice').lean(),
     Detection.find({ hazard: { $in: ids }, status: 'confirmed' })
+      .select('hazard modelName confidenceScore detectedHazardType detectedAt distanceFromVehicle')
       .sort({ detectedAt: -1 })
       .lean(),
+    Post.find({ hazard: { $in: ids } }).select('_id hazard').lean(),
   ]);
   const voteMap = Object.fromEntries(votes.map((v) => [String(v.hazard), v.verificationChoice]));
+  const postMap = Object.fromEntries(linkedPosts.map((p) => [String(p.hazard), String(p._id)]));
   const detectionMap = {};
   for (const d of detections) {
     const key = String(d.hazard);
@@ -30,6 +34,7 @@ async function attachUserState(hazards, user) {
     const modelName = obj.modelName || (det ? det.modelName : null);
     return {
       ...obj,
+      postId: obj.post ? String(obj.post) : (postMap[id] || null),
       modelName,
       confidencePercent: confPct,
       lastDetection: det

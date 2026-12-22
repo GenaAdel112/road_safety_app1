@@ -65,7 +65,10 @@ test('auth: register / validation / login / me', { skip }, async () => {
   assert.strictEqual((await api('POST', '/api/auth/login', { email: { $gt: '' }, password: 'x' })).status, 400); // NoSQL injection blocked
   const ok = await api('POST', '/api/auth/login', { email: userBody(1).email, password: 'Passw0rd!123' });
   assert.strictEqual(ok.status, 200);
-  assert.strictEqual((await api('GET', '/api/auth/me', null, ok.body.token)).body.user.email, userBody(1).email);
+  // Single active session: older registration token for user 1 must now be forced out (401)
+  assert.strictEqual((await api('GET', '/api/auth/me', null, tokens[1])).status, 401);
+  tokens[1] = ok.body.token;
+  assert.strictEqual((await api('GET', '/api/auth/me', null, tokens[1])).body.user.email, userBody(1).email);
   assert.strictEqual((await api('GET', '/api/auth/me')).status, 401);
 
   await mongoose.model('User').updateOne({ _id: ids[4] }, { role: 'admin' }); // promote user 4 to admin
@@ -160,7 +163,7 @@ test('AI detection: session, merge nearby, discard low confidence', { skip }, as
 
   const a = await api('POST', `/api/detection/sessions/${sid}/detections`, det, tokens[1]);
   assert.strictEqual(a.status, 201, JSON.stringify(a.body));
-  assert.strictEqual(a.body.hazard.hazardStatus, 'active');   // >= 0.9 -> auto active
+  assert.strictEqual(a.body.hazard.hazardStatus, 'pending');   // AI detections start pending approval
   assert.strictEqual(a.body.hazardCreated, true);
 
   const b = await api('POST', `/api/detection/sessions/${sid}/detections`, { ...det, latitude: 24.10005 }, tokens[1]);

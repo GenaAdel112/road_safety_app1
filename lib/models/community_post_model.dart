@@ -26,6 +26,14 @@ class CommunityPostModel {
     this.isApproved = false,
     this.isAiVerified = false,
     this.createdAt,
+    this.hazardId,
+    this.hazardType,
+    this.hazardSeverity,
+    this.hazardConfidence,
+    this.hazardStatus,
+    this.hazardModelName,
+    this.latitude,
+    this.longitude,
   });
 
   final String id;
@@ -51,6 +59,14 @@ class CommunityPostModel {
   final bool isApproved;
   final bool isAiVerified;
   final DateTime? createdAt;
+  final String? hazardId;
+  final String? hazardType;
+  final String? hazardSeverity;
+  final int? hazardConfidence;
+  final String? hazardStatus;
+  final String? hazardModelName;
+  final double? latitude;
+  final double? longitude;
 
   String localizedAuthorName(bool ar) =>
       ar ? (authorNameAr ?? authorName) : authorName;
@@ -119,6 +135,14 @@ class CommunityPostModel {
       isApproved: isApproved ?? this.isApproved,
       isAiVerified: isAiVerified,
       createdAt: createdAt,
+      hazardId: hazardId,
+      hazardType: hazardType,
+      hazardSeverity: hazardSeverity,
+      hazardConfidence: hazardConfidence,
+      hazardStatus: hazardStatus,
+      hazardModelName: hazardModelName,
+      latitude: latitude,
+      longitude: longitude,
     );
   }
 }

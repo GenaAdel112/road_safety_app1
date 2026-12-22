@@ -55,8 +55,8 @@ class PostSubmittedScreen extends StatelessWidget {
                     Text(
                       AppStrings.byBool(
                         ar,
-                        'Thank you for helping keep nearby drivers safe. Your post is now visible on the live hazard map.',
-                        'شكرًا لمساعدتك في الحفاظ على سلامة السائقين. أصبح بلاغك ظاهرًا الآن على خريطة المخاطر المباشرة.',
+                        'Thank you for helping keep nearby drivers safe. Your submission is pending approval and will be verified shortly.',
+                        'شكرًا لمساعدتك في الحفاظ على سلامة السائقين. بلاغك بانتظار الموافقة وسيتم التحقق منه قريبًا.',
                       ),
                       textAlign: TextAlign.center,
                       style: AppTextStyles.bodyRegular.copyWith(
