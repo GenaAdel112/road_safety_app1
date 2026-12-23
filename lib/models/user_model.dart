@@ -15,6 +15,7 @@ class UserModel {
     this.postsCount = 0,
     this.likesLabel = '0',
     this.approvedCount = 0,
+    this.hasPassword = true,
   });
 
   final String id;
@@ -31,6 +32,7 @@ class UserModel {
   final int postsCount;
   final String likesLabel;
   final int approvedCount;
+  final bool hasPassword;
 
   UserModel copyWith({
     String? id,
@@ -48,6 +50,7 @@ class UserModel {
     int? postsCount,
     String? likesLabel,
     int? approvedCount,
+    bool? hasPassword,
   }) {
     return UserModel(
       id: id ?? this.id,
@@ -65,6 +68,7 @@ class UserModel {
       postsCount: postsCount ?? this.postsCount,
       likesLabel: likesLabel ?? this.likesLabel,
       approvedCount: approvedCount ?? this.approvedCount,
+      hasPassword: hasPassword ?? this.hasPassword,
     );
   }
 
@@ -82,6 +86,7 @@ class UserModel {
         'postsCount': postsCount,
         'likesLabel': likesLabel,
         'approvedCount': approvedCount,
+        'hasPassword': hasPassword,
       };
 
   factory UserModel.fromJson(Map<String, dynamic> j) => UserModel(
@@ -99,5 +104,6 @@ class UserModel {
         postsCount: (j['postsCount'] as num?)?.toInt() ?? 0,
         likesLabel: (j['likesLabel'] ?? '0').toString(),
         approvedCount: (j['approvedCount'] as num?)?.toInt() ?? 0,
+        hasPassword: j['hasPassword'] is bool ? j['hasPassword'] as bool : true,
       );
 }

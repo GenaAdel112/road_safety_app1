@@ -506,12 +506,20 @@ class AppState extends ChangeNotifier {
     final api = _api;
     if (api == null || !api.client.hasToken) return true;
     try {
-      _user = await api.updateProfile(
+      final updated = await api.updateProfile(
         fullName: fullName,
         password: password,
         email: email,
         phoneNumber: phoneNumber,
         city: city,
+      );
+      _user = updated.copyWith(
+        score: updated.score != 0 ? updated.score : previous.score,
+        postsCount: previous.postsCount,
+        likesLabel: previous.likesLabel,
+        approvedCount: previous.approvedCount,
+        monthlyVerified: previous.monthlyVerified,
+        monthlyProgress: previous.monthlyProgress,
       );
       notifyListeners();
       return true;
@@ -557,7 +565,15 @@ class AppState extends ChangeNotifier {
           ? null
           : await MediaPickerHelper.toUploadableUrl(assetPath);
       if (assetPath != null && uploadable == null) return false;
-      _user = await api.updateProfileImage(uploadable);
+      final updated = await api.updateProfileImage(uploadable);
+      _user = updated.copyWith(
+        score: updated.score != 0 ? updated.score : previous.score,
+        postsCount: previous.postsCount,
+        likesLabel: previous.likesLabel,
+        approvedCount: previous.approvedCount,
+        monthlyVerified: previous.monthlyVerified,
+        monthlyProgress: previous.monthlyProgress,
+      );
       // Update avatar on current user's posts already loaded in feed
       _posts = _posts
           .map((p) => p.authorId == _user.id
@@ -606,7 +622,7 @@ class AppState extends ChangeNotifier {
       oldPassword: oldPassword,
       newPassword: newPassword,
     );
-    _user = _user.copyWith(password: newPassword);
+    _user = _user.copyWith(password: newPassword, hasPassword: true);
     notifyListeners();
   }
 
@@ -971,6 +987,29 @@ class AppState extends ChangeNotifier {
       _user = _user.copyWith(postsCount: _user.postsCount + 1);
     }
     notifyListeners();
+  }
+
+  /// Deletes a recent AI detection locally and from MongoDB (when authenticated).
+  Future<bool> deleteRecentDetectionAsync(String detectionId) async {
+    final prevDetections = _recentDetections;
+    _recentDetections =
+        _recentDetections.where((d) => d.id != detectionId).toList();
+    notifyListeners();
+
+    final api = _api;
+    if (api == null || !api.client.hasToken || !_isMongoId(detectionId)) {
+      return true;
+    }
+    try {
+      await api.deleteDetection(detectionId);
+      await refreshDashboardStats().catchError((_) {});
+      return true;
+    } catch (e) {
+      debugPrint('deleteRecentDetectionAsync failed: $e');
+      _recentDetections = prevDetections;
+      notifyListeners();
+      return false;
+    }
   }
 
   void submitHazardReport({

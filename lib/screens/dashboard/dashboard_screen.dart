@@ -8,6 +8,7 @@ import 'package:road_safety_app/screens/dashboard/vision_scanner_sheet.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
+import 'package:road_safety_app/utils/app_feedback.dart';
 
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
@@ -21,7 +22,7 @@ class DashboardScreen extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return RefreshIndicator(
-      onRefresh: () => appState.refreshDashboardData(),
+      onRefresh: () => appState.refreshDashboardData(force: true),
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
@@ -318,6 +319,82 @@ class DashboardScreen extends StatelessWidget {
                             ? AppColors.goldMuted
                             : AppColors.confidenceGreen,
                       ),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      tooltip: AppStrings.byBool(ar, 'Delete', 'حذف'),
+                      constraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      padding: EdgeInsets.zero,
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(
+                        Icons.delete_outline_rounded,
+                        size: 20,
+                        color: AppColors.logoutRed,
+                      ),
+                      onPressed: () async {
+                        final confirm = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: Text(
+                              AppStrings.byBool(
+                                ar,
+                                'Delete Detection',
+                                'حذف الاكتشاف',
+                              ),
+                            ),
+                            content: Text(
+                              AppStrings.byBool(
+                                ar,
+                                'Are you sure you want to delete this recent detection?',
+                                'هل أنت متأكد من حذف هذا الاكتشاف؟',
+                              ),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: Text(
+                                  AppStrings.byBool(ar, 'Cancel', 'إلغاء'),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx, true),
+                                child: Text(
+                                  AppStrings.byBool(ar, 'Delete', 'حذف'),
+                                  style: const TextStyle(
+                                    color: AppColors.logoutRed,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (confirm != true || !context.mounted) return;
+                        final ok =
+                            await appState.deleteRecentDetectionAsync(item.id);
+                        if (!context.mounted) return;
+                        if (ok) {
+                          AppFeedback.showSuccess(
+                            context,
+                            AppStrings.byBool(
+                              ar,
+                              'Detection deleted!',
+                              'تم حذف الاكتشاف!',
+                            ),
+                          );
+                        } else {
+                          AppFeedback.showError(
+                            context,
+                            AppStrings.byBool(
+                              ar,
+                              'Failed to delete detection.',
+                              'تعذر حذف الاكتشاف.',
+                            ),
+                          );
+                        }
+                      },
                     ),
                   ],
                 ),

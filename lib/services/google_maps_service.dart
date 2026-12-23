@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:road_safety_app/config/api_config.dart';
 
 class MapsRouteOption {
   const MapsRouteOption({
@@ -59,10 +60,20 @@ class LocationFixResult {
   final bool isFallback;
 }
 
-/// Open-Source Map & Routing Service (OpenStreetMap Nominatim + OSRM + GPS).
-/// Works out of the box with zero paid API keys.
+/// Hybrid Map & Routing Service:
+/// - Renders map tiles with OpenStreetMap (`flutter_map`) — no native SDK bloat.
+/// - Uses Google Places API (New) + Routes API (New) when
+///   `--dart-define=GOOGLE_MAPS_API_KEY=...` is supplied.
+/// - Automatically falls back to free OpenStreetMap Nominatim + OSRM whenever
+///   no API key is set or Google returns an error / quota limit.
 class GoogleMapsService {
   GoogleMapsService._();
+
+  static String? get _googleApiKey {
+    final key = ApiConfig.googleMapsApiKey.trim();
+    if (key.isEmpty || key == 'YOUR_GOOGLE_MAPS_API_KEY') return null;
+    return key;
+  }
 
   static const LatLng defaultAswanCenter = LatLng(24.0889, 32.8998);
   static LatLng? _lastRealFix;
@@ -196,9 +207,9 @@ class GoogleMapsService {
     return result.position;
   }
 
-  /// Searches places using OpenStreetMap Nominatim, strongly biased toward
-  /// [near] (current GPS location) and sorted strictly nearest-first so
-  /// searching in Aswan shows Aswan places before Cairo.
+  /// Searches places using Google Places API (New) when a key is configured,
+  /// otherwise falls back to OpenStreetMap Nominatim. Results are biased toward
+  /// [near] (current GPS location) and sorted strictly nearest-first.
   static Future<List<PlaceSuggestion>> searchPlaces(
     String query, {
     LatLng? near,
@@ -206,6 +217,79 @@ class GoogleMapsService {
     final trimmed = query.trim();
     if (trimmed.length < 2) return const [];
     final center = near ?? _lastRealFix ?? defaultAswanCenter;
+
+    final googleKey = _googleApiKey;
+    if (googleKey != null) {
+      try {
+        final uri = Uri.https('places.googleapis.com', '/v1/places:searchText');
+        final data = await _postJsonDynamic(
+          uri,
+          body: {
+            'textQuery': trimmed,
+            'regionCode': 'EG',
+            'maxResultCount': 10,
+            'locationBias': {
+              'circle': {
+                'center': {
+                  'latitude': center.latitude,
+                  'longitude': center.longitude,
+                },
+                'radius': 40000.0,
+              },
+            },
+          },
+          headers: {
+            'X-Goog-Api-Key': googleKey,
+            'X-Goog-FieldMask':
+                'places.id,places.displayName,places.formattedAddress,places.location',
+          },
+        );
+        if (data is Map<String, dynamic>) {
+          final places = data['places'] as List<dynamic>? ?? const [];
+          final parsed = places.whereType<Map<String, dynamic>>().map((p) {
+            final loc = p['location'] as Map<String, dynamic>?;
+            final lat = (loc?['latitude'] as num?)?.toDouble();
+            final lon = (loc?['longitude'] as num?)?.toDouble();
+            final dist = (lat != null && lon != null)
+                ? Geolocator.distanceBetween(
+                    center.latitude,
+                    center.longitude,
+                    lat,
+                    lon,
+                  )
+                : null;
+            final displayName =
+                (p['displayName'] as Map<String, dynamic>?)?['text']
+                        ?.toString()
+                        .trim() ??
+                    '';
+            final addr = (p['formattedAddress'] ?? '').toString().trim();
+            final desc = displayName.isNotEmpty &&
+                    addr.isNotEmpty &&
+                    !addr.toLowerCase().startsWith(displayName.toLowerCase())
+                ? '$displayName, $addr'
+                : (addr.isNotEmpty ? addr : displayName);
+            return PlaceSuggestion(
+              description: desc,
+              placeId: (p['id'] ?? '$lat,$lon').toString(),
+              latitude: lat,
+              longitude: lon,
+              distanceMeters: dist,
+            );
+          }).where((s) => s.description.isNotEmpty).toList();
+          if (parsed.isNotEmpty) {
+            parsed.sort((a, b) {
+              final dA = a.distanceMeters ?? double.infinity;
+              final dB = b.distanceMeters ?? double.infinity;
+              return dA.compareTo(dB);
+            });
+            return parsed.take(8).toList();
+          }
+        }
+      } catch (e) {
+        debugPrint('Google Places (New) fallback to Nominatim: $e');
+      }
+    }
 
     try {
       // ~40 km bounding box around the user's current position
@@ -340,7 +424,8 @@ class GoogleMapsService {
     }
   }
 
-  /// Fetches real shortest routes + alternatives from OSRM open-source router.
+  /// Fetches real shortest routes + alternatives using Google Routes API (New)
+  /// when a key is configured, falling back to OSRM open-source router.
   static Future<List<MapsRouteOption>> fetchDirections({
     required LatLng origin,
     required String destinationQuery,
@@ -350,6 +435,80 @@ class GoogleMapsService {
     final target = destinationLatLng ??
         await geocodeAddress(destinationQuery, near: origin) ??
         LatLng(origin.latitude + 0.012, origin.longitude + 0.011);
+
+    final googleKey = _googleApiKey;
+    if (googleKey != null) {
+      try {
+        final travelMode = switch (profile) {
+          'foot' => 'WALK',
+          'bike' => 'BICYCLE',
+          _ => 'DRIVE',
+        };
+        final uri =
+            Uri.https('routes.googleapis.com', '/directions/v2:computeRoutes');
+        final data = await _postJsonDynamic(
+          uri,
+          body: {
+            'origin': {
+              'location': {
+                'latLng': {
+                  'latitude': origin.latitude,
+                  'longitude': origin.longitude,
+                },
+              },
+            },
+            'destination': {
+              'location': {
+                'latLng': {
+                  'latitude': target.latitude,
+                  'longitude': target.longitude,
+                },
+              },
+            },
+            'travelMode': travelMode,
+            'computeAlternativeRoutes': true,
+            'units': 'METRIC',
+          },
+          headers: {
+            'X-Goog-Api-Key': googleKey,
+            'X-Goog-FieldMask':
+                'routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline,routes.description',
+          },
+        );
+        if (data is Map<String, dynamic>) {
+          final routes = data['routes'] as List<dynamic>? ?? const [];
+          if (routes.isNotEmpty) {
+            final parsed = routes.asMap().entries.map((entry) {
+              final idx = entry.key;
+              final r = entry.value as Map<String, dynamic>;
+              final distMeters = (r['distanceMeters'] as num?)?.round() ?? 1500;
+              final durRaw = (r['duration'] ?? '300s').toString();
+              final durSeconds =
+                  int.tryParse(durRaw.replaceAll(RegExp(r'[^0-9]'), '')) ?? 300;
+              final durMins = (durSeconds / 60).ceil().clamp(1, 300);
+              final poly =
+                  (r['polyline'] as Map<String, dynamic>?)?['encodedPolyline']
+                          ?.toString() ??
+                      '';
+              final points = decodePolyline(poly);
+              final desc = (r['description'] ?? '').toString().trim();
+              return MapsRouteOption(
+                summary: desc.isNotEmpty
+                    ? desc
+                    : (idx == 0 ? 'Shortest Route' : 'Alternative Route $idx'),
+                points: points.isNotEmpty ? points : [origin, target],
+                distanceMeters: distMeters,
+                durationText: '$durMins mins',
+              );
+            }).toList();
+            parsed.sort((a, b) => a.distanceMeters.compareTo(b.distanceMeters));
+            return parsed;
+          }
+        }
+      } catch (e) {
+        debugPrint('Google Routes API fallback to OSRM: $e');
+      }
+    }
 
     try {
       final path =
@@ -442,6 +601,43 @@ class GoogleMapsService {
       poly.add(LatLng(lat / 1E5, lng / 1E5));
     }
     return poly;
+  }
+
+  static Future<dynamic> _postJsonDynamic(
+    Uri uri, {
+    required Map<String, dynamic> body,
+    required Map<String, String> headers,
+    Duration ttl = const Duration(seconds: 90),
+  }) async {
+    final payload = jsonEncode(body);
+    final key = 'POST:$uri:$payload';
+    final now = DateTime.now();
+    final hit = _jsonCache[key];
+    if (hit != null && now.isBefore(hit.expiresAt)) {
+      return hit.value;
+    }
+
+    final req =
+        await _httpClient.postUrl(uri).timeout(const Duration(seconds: 8));
+    req.headers.set('User-Agent', 'RoadSafetyApp/2.4');
+    req.headers.set(
+      HttpHeaders.contentTypeHeader,
+      'application/json; charset=utf-8',
+    );
+    headers.forEach(req.headers.set);
+    req.add(utf8.encode(payload));
+
+    final res = await req.close().timeout(const Duration(seconds: 8));
+    final raw = await res.transform(utf8.decoder).join();
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw HttpException('HTTP ${res.statusCode}: $raw', uri: uri);
+    }
+    final decoded = jsonDecode(raw);
+    if (_jsonCache.length >= _maxCacheEntries) {
+      _jsonCache.remove(_jsonCache.keys.first);
+    }
+    _jsonCache[key] = (value: decoded, expiresAt: now.add(ttl));
+    return decoded;
   }
 
   static Future<dynamic> _getJsonDynamic(

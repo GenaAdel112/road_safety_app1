@@ -192,25 +192,6 @@ class _AlertScreenState extends State<AlertScreen> {
                         ),
                       MarkerLayer(
                         markers: [
-                          // Blue dot for user's live GPS location
-                          Marker(
-                            point: blueDotPoint,
-                            width: 26,
-                            height: 26,
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: Colors.blueAccent,
-                                shape: BoxShape.circle,
-                                border: Border.all(color: Colors.white, width: 3),
-                                boxShadow: const [
-                                  BoxShadow(
-                                    color: Color(0x44000000),
-                                    blurRadius: 6,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
                           if (routePoints.length >= 2)
                             Marker(
                               point: routePoints.last,
@@ -236,6 +217,25 @@ class _AlertScreenState extends State<AlertScreen> {
                               ),
                             );
                           }),
+                          // Blue dot for user's live GPS location drawn above hazard pins
+                          Marker(
+                            point: blueDotPoint,
+                            width: 26,
+                            height: 26,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: Colors.blueAccent,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: Colors.white, width: 3),
+                                boxShadow: const [
+                                  BoxShadow(
+                                    color: Color(0x44000000),
+                                    blurRadius: 6,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                         ],
                       ),
                     ],

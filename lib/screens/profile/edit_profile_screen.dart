@@ -253,6 +253,7 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
   @override
   Widget build(BuildContext context) {
     final ar = widget.ar;
+    final hasPassword = AppStateScope.of(context).user.hasPassword;
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     return Padding(
       padding: EdgeInsets.fromLTRB(24, 18, 24, 24 + bottomInset),
@@ -268,19 +269,21 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               const SizedBox(height: 14),
-              OutlinedAppField(
-                label: AppStrings.oldPassword(ar),
-                hintText: '*************',
-                controller: _oldCtrl,
-                isPassword: true,
-                validator: (v) => AppValidators.validateRequired(
-                  v,
-                  emptyMessage: ar
-                      ? 'أدخل كلمة المرور القديمة'
-                      : 'Enter your old password',
+              if (hasPassword) ...[
+                OutlinedAppField(
+                  label: AppStrings.oldPassword(ar),
+                  hintText: '*************',
+                  controller: _oldCtrl,
+                  isPassword: true,
+                  validator: (v) => AppValidators.validateRequired(
+                    v,
+                    emptyMessage: ar
+                        ? 'أدخل كلمة المرور القديمة'
+                        : 'Enter your old password',
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
+                const SizedBox(height: 12),
+              ],
               OutlinedAppField(
                 label: AppStrings.newPassword(ar),
                 hintText: '*************',

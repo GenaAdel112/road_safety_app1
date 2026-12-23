@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:road_safety_app/constants/app_assets.dart';
+import 'package:road_safety_app/data/api_client.dart';
 import 'package:road_safety_app/l10n/app_strings.dart';
 import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/state/app_state.dart';
@@ -89,6 +90,30 @@ class _LoginScreenState extends State<LoginScreen> {
         AppRoutes.mainShell,
         (_) => false,
       );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      final msgLower = e.message.toLowerCase();
+      final isSocialRequired = e.code == 'SOCIAL_AUTH_REQUIRED' ||
+          msgLower.contains('please sign in with google') ||
+          msgLower.contains('please sign in with facebook');
+      if (isSocialRequired) {
+        final rawProvider = e.fields?['provider']?.toString() ??
+            (msgLower.contains('facebook') ? 'facebook' : 'google');
+        final providerLabel = rawProvider.toLowerCase() == 'facebook'
+            ? 'Facebook'
+            : 'Google';
+        AppFeedback.showInfo(
+          context,
+          AppStrings.byBool(
+            ar,
+            'This account is linked with $providerLabel — opening $providerLabel sign-in.',
+            'هذا الحساب مرتبط بـ $providerLabel — جاري المتابعة عبر تسجيل دخول $providerLabel.',
+          ),
+        );
+        await completeSocialAuth(context, providerLabel);
+        return;
+      }
+      AppFeedback.showFromError(context, e, isArabic: ar);
     } catch (e) {
       if (!mounted) return;
       AppFeedback.showFromError(context, e, isArabic: ar);

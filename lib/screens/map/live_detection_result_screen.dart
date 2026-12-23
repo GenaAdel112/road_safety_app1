@@ -66,15 +66,19 @@ class _LiveDetectionResultScreenState extends State<LiveDetectionResultScreen> {
           backgroundColor: Colors.black,
           child: Stack(
             children: [
-              Center(
+              SizedBox.expand(
                 child: InteractiveViewer(
                   minScale: 1.0,
                   maxScale: 6.0,
-                  child: RotatedBox(
-                    quarterTurns: fullTurns,
-                    child: AppAssetImage(
-                      assetPath: imagePath,
-                      fit: BoxFit.contain,
+                  child: SizedBox.expand(
+                    child: RotatedBox(
+                      quarterTurns: fullTurns,
+                      child: AppAssetImage(
+                        assetPath: imagePath,
+                        width: double.infinity,
+                        height: double.infinity,
+                        fit: BoxFit.contain,
+                      ),
                     ),
                   ),
                 ),
@@ -253,62 +257,63 @@ class _LiveDetectionResultScreenState extends State<LiveDetectionResultScreen> {
                 child: Column(
                   children: [
                     if (imagePath != null) ...[
-                      // Tightly-fitted frame wraps the exact rotated photo bounds
-                      Center(
-                        child: GestureDetector(
-                          onDoubleTap: () {
-                            _setZoom(_currentScale > 1.2 ? 1.0 : 2.5);
-                          },
-                          child: InteractiveViewer(
-                            transformationController: _zoomController,
-                            minScale: 1.0,
-                            maxScale: 5.0,
-                            clipBehavior: Clip.none,
-                            onInteractionEnd: (_) {
-                              setState(() {
-                                _currentScale =
-                                    _zoomController.value.getMaxScaleOnAxis();
-                              });
-                            },
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(
-                                maxHeight: 340,
-                              ),
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(
-                                    color: isDark
-                                        ? AppColors.borderDark
-                                        : AppColors.secondary,
-                                    width: 2.2,
-                                  ),
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(2),
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(11),
+                      // Fixed mobile-width frame keeps hazard photo viewport consistent while zooming/rotating
+                      Container(
+                        width: double.infinity,
+                        height: (MediaQuery.sizeOf(context).height * 0.40)
+                            .clamp(250.0, 360.0),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? AppColors.scaffoldDark
+                              : AppColors.nearBlack,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isDark
+                                ? AppColors.borderDark
+                                : AppColors.secondary,
+                            width: 2.2,
+                          ),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              GestureDetector(
+                                onDoubleTap: () {
+                                  _setZoom(_currentScale > 1.2 ? 1.0 : 2.5);
+                                },
+                                child: InteractiveViewer(
+                                  transformationController: _zoomController,
+                                  minScale: 1.0,
+                                  maxScale: 5.0,
+                                  clipBehavior: Clip.hardEdge,
+                                  onInteractionEnd: (_) {
+                                    setState(() {
+                                      _currentScale = _zoomController.value
+                                          .getMaxScaleOnAxis();
+                                    });
+                                  },
+                                  child: SizedBox.expand(
                                     child: RotatedBox(
                                       quarterTurns: _rotationQuarterTurns,
-                                      child: Stack(
-                                        children: [
-                                          AppAssetImage(
-                                            assetPath: imagePath,
-                                            fit: BoxFit.contain,
-                                          ),
-                                          if (isHighSeverity)
-                                            const Positioned(
-                                              left: 8,
-                                              top: 8,
-                                              child: HighDangerPillBadge(),
-                                            ),
-                                        ],
+                                      child: AppAssetImage(
+                                        assetPath: imagePath,
+                                        width: double.infinity,
+                                        height: double.infinity,
+                                        fit: BoxFit.contain,
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
+                              if (isHighSeverity)
+                                const Positioned(
+                                  left: 10,
+                                  top: 10,
+                                  child: HighDangerPillBadge(),
+                                ),
+                            ],
                           ),
                         ),
                       ),

@@ -42,7 +42,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
     } else if (index == 1) {
       appState.refreshHazards();
     } else if (index == 2) {
-      appState.refreshDashboardData();
+      appState.refreshDashboardData(force: true);
     } else if (index == 3) {
       appState.refreshDashboardStats().catchError((_) {});
     }

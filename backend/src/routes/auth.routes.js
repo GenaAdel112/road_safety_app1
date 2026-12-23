@@ -33,6 +33,14 @@ const findUserByIdentifier = async (raw, selectExtra = '') => {
   return q;
 };
 
+const serializeAuthUser = (user) => {
+  const obj = typeof user.toJSON === 'function' ? user.toJSON() : { ...user };
+  const hasPassword = Boolean(user.password);
+  delete obj.password;
+  delete obj.activeSessionId;
+  return { ...obj, hasPassword };
+};
+
 // POST /api/auth/register  -> role is ALWAYS "user" (admins are promoted from the server side)
 router.post('/register', authLimiter, asyncHandler(async (req, res) => {
   const data = pick(req.body, [
@@ -41,6 +49,20 @@ router.post('/register', authLimiter, asyncHandler(async (req, res) => {
   for (const k of ['username', 'password', 'email', 'phoneNumber', 'fullName', 'city']) {
     if (data[k] !== undefined && typeof data[k] !== 'string') throw httpError(400, `${k} must be a string`);
   }
+  if (data.email) {
+    const existing = await User.findOne({ email: data.email.toLowerCase().trim() }).select('+password');
+    if (existing && !existing.password) {
+      const provider = existing.authProvider && existing.authProvider !== 'local'
+        ? existing.authProvider
+        : (existing.socialIds?.google ? 'google' : existing.socialIds?.facebook ? 'facebook' : 'google');
+      const label = provider.charAt(0).toUpperCase() + provider.slice(1);
+      throw httpError(
+        409,
+        `This email is already linked with ${label}. Please continue with ${label} sign-in to access the same account.`,
+        { code: 'SOCIAL_AUTH_REQUIRED', fields: { provider } }
+      );
+    }
+  }
   const sid = newSessionId();
   const user = await User.create({
     ...data,
@@ -48,7 +70,7 @@ router.post('/register', authLimiter, asyncHandler(async (req, res) => {
     activeSessionId: sid,
     lastLogin: new Date(),
   });
-  res.status(201).json({ token: signToken(user, sid), user });
+  res.status(201).json({ token: signToken(user, sid), user: serializeAuthUser(user) });
 }));
 
 // POST /api/auth/login  (accepts email OR identifier: email / phone / username)
@@ -60,14 +82,23 @@ router.post('/login', authLimiter, asyncHandler(async (req, res) => {
 
   const user = await findUserByIdentifier(identifier, '+password +activeSessionId');
   if (!user) throw httpError(404, 'This email or account is not registered. Please sign up first.');
-  if (!user.password) throw httpError(400, `Please sign in with ${user.authProvider || 'social login'}.`);
+  if (!user.password) {
+    const provider = user.authProvider && user.authProvider !== 'local'
+      ? user.authProvider
+      : (user.socialIds?.google ? 'google' : user.socialIds?.facebook ? 'facebook' : 'google');
+    const label = provider.charAt(0).toUpperCase() + provider.slice(1);
+    throw httpError(
+      409,
+      `This account is linked with ${label}. Continuing with ${label} sign-in to open your account.`,
+      { code: 'SOCIAL_AUTH_REQUIRED', fields: { provider } }
+    );
+  }
   if (!(await user.comparePassword(password))) throw httpError(401, 'Incorrect password.');
   if (user.accountStatus !== 'active') throw httpError(403, `Account is ${user.accountStatus}`);
 
   const sid = newSessionId();
   await User.updateOne({ _id: user._id }, { lastLogin: new Date(), activeSessionId: sid });
-  user.activeSessionId = undefined;
-  res.json({ token: signToken(user, sid), user });
+  res.json({ token: signToken(user, sid), user: serializeAuthUser(user) });
 }));
 
 // POST /api/auth/logout -> invalidates current session token on the server
@@ -143,7 +174,7 @@ router.post('/social', asyncHandler(async (req, res) => {
 
   let user = await User.findOne({
     $or: [{ email }, { [`socialIds.${provider}`]: providerId }],
-  });
+  }).select('+password');
   let isNewUser = false;
   const sid = newSessionId();
 
@@ -175,13 +206,16 @@ router.post('/social', asyncHandler(async (req, res) => {
     });
   }
 
-  user.activeSessionId = undefined;
-  res.status(isNewUser ? 201 : 200).json({ token: signToken(user, sid), user, isNewUser });
+  res.status(isNewUser ? 201 : 200).json({
+    token: signToken(user, sid),
+    user: serializeAuthUser(user),
+    isNewUser,
+  });
 }));
 
 router.get('/me', authenticate, asyncHandler(async (req, res) => {
-  const user = await User.findById(req.user._id).lean();
-  res.json({ user: user || req.user });
+  const user = await User.findById(req.user._id).select('+password').lean();
+  res.json({ user: user ? serializeAuthUser(user) : req.user });
 }));
 
 // DELETE /api/auth/me  (Delete account permanently from MongoDB)
@@ -212,7 +246,7 @@ router.patch('/me', authenticate, asyncHandler(async (req, res) => {
     user[k] = v;
   });
   await user.save();
-  res.json({ user });
+  res.json({ user: serializeAuthUser(user) });
 }));
 
 // PATCH /api/auth/me/settings  (Settings toggles)
@@ -247,18 +281,20 @@ router.delete('/me/fcm-token', authenticate, asyncHandler(async (req, res) => {
   res.json({ removed: true });
 }));
 
-// POST /api/auth/change-password  { oldPassword, newPassword }  (authenticated)
+// POST /api/auth/change-password  { oldPassword?, newPassword }  (authenticated)
 router.post('/change-password', authenticate, asyncHandler(async (req, res) => {
-  const oldPassword = requireString(req.body.oldPassword, 'oldPassword');
   const newPassword = requireString(req.body.newPassword, 'newPassword');
   const user = await User.findById(req.user._id).select('+password');
   if (!user) throw httpError(404, 'User not found');
-  if (user.password && !(await user.comparePassword(oldPassword))) {
-    throw httpError(401, 'Old password is incorrect.');
+  if (user.password) {
+    const oldPassword = requireString(req.body.oldPassword, 'oldPassword');
+    if (!(await user.comparePassword(oldPassword))) {
+      throw httpError(401, 'Old password is incorrect.');
+    }
   }
   user.password = newPassword;
   await user.save();
-  res.json({ updated: true });
+  res.json({ updated: true, hasPassword: true });
 }));
 
 // POST /api/auth/forgot-password/request-otp  { identifier }  (accepts email or phone, sends free email OTP)

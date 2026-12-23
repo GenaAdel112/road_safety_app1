@@ -814,6 +814,21 @@ class _MainMapScreenState extends State<MainMapScreen> {
             ),
             MarkerLayer(
               markers: [
+                ...visibleHazards.map((hazard) {
+                  return Marker(
+                    point: osm.LatLng(hazard.latitude, hazard.longitude),
+                    width: 36,
+                    height: 36,
+                    child: HazardPinWidget(
+                      isHighSeverity: hazard.isHighSeverity,
+                      onTap: () => MapHazardDetailsSheet.show(
+                        context,
+                        hazard: hazard,
+                      ),
+                    ),
+                  );
+                }),
+                // Keep the user's blue GPS dot painted above all hazard pins.
                 Marker(
                   point: _currentCenter,
                   width: 28,
@@ -832,20 +847,6 @@ class _MainMapScreenState extends State<MainMapScreen> {
                     ),
                   ),
                 ),
-                ...visibleHazards.map((hazard) {
-                  return Marker(
-                    point: osm.LatLng(hazard.latitude, hazard.longitude),
-                    width: 36,
-                    height: 36,
-                    child: HazardPinWidget(
-                      isHighSeverity: hazard.isHighSeverity,
-                      onTap: () => MapHazardDetailsSheet.show(
-                        context,
-                        hazard: hazard,
-                      ),
-                    ),
-                  );
-                }),
               ],
             ),
           ],

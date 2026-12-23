@@ -50,6 +50,27 @@ router.post('/sessions/:id/detections', authenticate, asyncHandler(async (req, r
   res.status(201).json(result);
 }));
 
+// DELETE /api/detection/:id  (Delete a recent AI detection belonging to current user)
+router.delete('/:id', authenticate, asyncHandler(async (req, res) => {
+  const id = requireId(req.params.id);
+  const mySessions = await DetectionSession.distinct('_id', { user: req.user._id });
+  if (!mySessions.length) throw httpError(404, 'Detection not found');
+
+  let deleted = await Detection.findOneAndDelete({
+    _id: id,
+    session: { $in: mySessions },
+  });
+  if (!deleted) {
+    // Support deleting a detection immediately after live capture when client holds hazard _id.
+    deleted = await Detection.findOneAndDelete({
+      hazard: id,
+      session: { $in: mySessions },
+    });
+  }
+  if (!deleted) throw httpError(404, 'Detection not found');
+  res.json({ deleted: true, id: deleted._id });
+}));
+
 // PATCH /api/detection/sessions/:id/end
 router.patch('/sessions/:id/end', authenticate, asyncHandler(async (req, res) => {
   const session = await ownSession(req);

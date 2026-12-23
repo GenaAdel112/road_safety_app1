@@ -5,6 +5,7 @@ import 'package:road_safety_app/routes/app_routes.dart';
 import 'package:road_safety_app/screens/onboarding/welcome_screen.dart';
 import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/utils/app_validators.dart';
+import 'package:road_safety_app/widgets/app_asset_image.dart';
 
 void main() {
   testWidgets('Splash advances to Welcome and navigates through main flow',
@@ -178,5 +179,25 @@ void main() {
     final validStr =
         '${valid.day.toString().padLeft(2, '0')} / ${valid.month.toString().padLeft(2, '0')} / ${valid.year}';
     expect(AppValidators.validateDateOfBirth(validStr), isNull);
+  });
+
+  testWidgets('ProfileAvatarWidget preserves image aspect ratio without exact resize stretching',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: ProfileAvatarWidget(size: 106),
+          ),
+        ),
+      ),
+    );
+
+    final image = tester.widget<Image>(find.byType(Image));
+    expect(image.fit, BoxFit.cover);
+    expect(image.image, isA<ResizeImage>());
+    final resized = image.image as ResizeImage;
+    expect(resized.policy, ResizeImagePolicy.fit);
+    expect(resized.allowUpscaling, isFalse);
   });
 }

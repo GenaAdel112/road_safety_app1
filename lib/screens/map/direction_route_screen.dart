@@ -323,10 +323,14 @@ class _DirectionRouteScreenState extends State<DirectionRouteScreen> {
                                 vertical: 4,
                               ),
                               decoration: BoxDecoration(
-                                color: isSelected
-                                    ? AppColors.chipGreyBg
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(18),
+                                color: AppColors.chipGreyBg,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: isSelected
+                                      ? AppColors.primary
+                                      : Colors.transparent,
+                                  width: 1.5,
+                                ),
                               ),
                               child: Image.asset(
                                 _modeAssets[index],

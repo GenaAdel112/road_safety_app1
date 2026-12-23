@@ -49,6 +49,32 @@ class AppAssetImage extends StatelessWidget {
     return (logical * dpr).round().clamp(32, 1440);
   }
 
+  ImageProvider _resizeProvider(BuildContext context, ImageProvider provider) {
+    final cw = _cachePx(context, width);
+    final ch = _cachePx(context, height);
+    if (cw == null && ch == null) return provider;
+    // Avoid ResizeImagePolicy.exact (Image's cacheWidth+cacheHeight default),
+    // which stretches non-square photos to fit circular/square frames.
+    if (cw != null && ch != null && fit == BoxFit.cover) {
+      final maxDim = cw > ch ? cw : ch;
+      final bound = (maxDim * 2).clamp(32, 1440);
+      return ResizeImage(
+        provider,
+        width: bound,
+        height: bound,
+        policy: ResizeImagePolicy.fit,
+        allowUpscaling: false,
+      );
+    }
+    return ResizeImage(
+      provider,
+      width: cw,
+      height: ch,
+      policy: ResizeImagePolicy.fit,
+      allowUpscaling: false,
+    );
+  }
+
   Widget _errorFallback() => Container(
         width: width,
         height: height,
@@ -62,16 +88,12 @@ class AppAssetImage extends StatelessWidget {
 
   Widget _buildImage(BuildContext context) {
     final path = assetPath.trim();
-    final cw = _cachePx(context, width);
-    final ch = _cachePx(context, height);
 
     if (path.startsWith('http://') || path.startsWith('https://')) {
-      return Image.network(
-        path,
+      return Image(
+        image: _resizeProvider(context, NetworkImage(path)),
         width: width,
         height: height,
-        cacheWidth: cw,
-        cacheHeight: ch,
         fit: fit,
         gaplessPlayback: true,
         errorBuilder: (_, _, _) => _errorFallback(),
@@ -83,12 +105,10 @@ class AppAssetImage extends StatelessWidget {
       if (commaIdx != -1) {
         try {
           final bytes = _decodeCached(path, path.substring(commaIdx + 1));
-          return Image.memory(
-            bytes,
+          return Image(
+            image: _resizeProvider(context, MemoryImage(bytes)),
             width: width,
             height: height,
-            cacheWidth: cw,
-            cacheHeight: ch,
             fit: fit,
             gaplessPlayback: true,
             errorBuilder: (_, _, _) => _errorFallback(),
@@ -100,31 +120,28 @@ class AppAssetImage extends StatelessWidget {
     }
 
     if (path.startsWith('assets/')) {
-      return Image.asset(
-        path,
+      return Image(
+        image: _resizeProvider(context, AssetImage(path)),
         width: width,
         height: height,
-        cacheWidth: cw,
-        cacheHeight: ch,
         fit: fit,
         errorBuilder: (_, _, _) => _errorFallback(),
       );
     }
 
     // Avoid synchronous File.existsSync() inside build(); errorBuilder handles missing files.
-    return Image.file(
-      File(path),
+    return Image(
+      image: _resizeProvider(context, FileImage(File(path))),
       width: width,
       height: height,
-      cacheWidth: cw,
-      cacheHeight: ch,
       fit: fit,
-      errorBuilder: (_, _, _) => Image.asset(
-        AppAssets.avatarPlaceholder,
+      errorBuilder: (_, _, _) => Image(
+        image: _resizeProvider(
+          context,
+          const AssetImage(AppAssets.avatarPlaceholder),
+        ),
         width: width,
         height: height,
-        cacheWidth: cw,
-        cacheHeight: ch,
         fit: fit,
         errorBuilder: (_, _, _) => _errorFallback(),
       ),

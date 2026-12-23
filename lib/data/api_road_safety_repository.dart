@@ -380,6 +380,10 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
         .toList();
   }
 
+  Future<void> deleteDetection(String detectionId) async {
+    await client.delete('/api/detection/$detectionId');
+  }
+
   // ---------------- Community Posts & Reactions ----------------
 
   Future<List<CommunityPostModel>> fetchPosts() async {
@@ -587,6 +591,7 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
       password: password,
       avatarAssetPath: j['profileImage']?.toString(),
       score: (j['reputationScore'] as num?)?.toInt() ?? 0,
+      hasPassword: j['hasPassword'] is bool ? j['hasPassword'] as bool : true,
     );
   }
 
