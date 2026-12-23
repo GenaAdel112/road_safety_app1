@@ -38,9 +38,12 @@ class ApiConfig {
     return 'http://10.0.2.2:8000';
   }
 
-  /// Google Maps API key for Directions / Places / Geocoding.
+  /// Google Maps API key for Maps JavaScript API / Places (New) / Routes API.
+  static const String _defaultMapsApiKey =
+      'AIzaSyB2esdCa61Y_TqYd50AirlVfFgvR8neqTI';
+
   static String get googleMapsApiKey =>
-      _envMapsKey.isNotEmpty ? _envMapsKey : 'YOUR_GOOGLE_MAPS_API_KEY';
+      _envMapsKey.isNotEmpty ? _envMapsKey : _defaultMapsApiKey;
 
   static const Duration requestTimeout = Duration(seconds: 25);
 }

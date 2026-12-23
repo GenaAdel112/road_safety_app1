@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart' as osm;
 import 'package:road_safety_app/constants/app_assets.dart';
@@ -16,7 +15,7 @@ import 'package:road_safety_app/state/app_state.dart';
 import 'package:road_safety_app/theme/app_colors.dart';
 import 'package:road_safety_app/theme/app_text_styles.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
-import 'package:road_safety_app/widgets/hazard_pin_widget.dart';
+import 'package:road_safety_app/widgets/google_js_map_view.dart';
 import 'package:road_safety_app/widgets/map_filter_bar.dart';
 import 'package:road_safety_app/widgets/road_safety_app_bar.dart';
 import 'package:road_safety_app/widgets/road_safety_bottom_nav.dart';
@@ -29,7 +28,7 @@ class AlertScreen extends StatefulWidget {
 }
 
 class _AlertScreenState extends State<AlertScreen> {
-  final MapController _mapController = MapController();
+  final GoogleJsMapController _mapController = GoogleJsMapController();
   String _selectedFilterKey = 'near_me';
   osm.LatLng _currentGps = GoogleMapsService.defaultAswanCenter;
   StreamSubscription<osm.LatLng>? _gpsSub;
@@ -80,15 +79,9 @@ class _AlertScreenState extends State<AlertScreen> {
           const <osm.LatLng>[];
       if (pts.length >= 2 && !_fittedRouteOnce) {
         _fittedRouteOnce = true;
-        final bounds = LatLngBounds.fromPoints(pts);
-        _mapController.fitCamera(
-          CameraFit.bounds(
-            bounds: bounds,
-            padding: const EdgeInsets.fromLTRB(48, 120, 48, 110),
-          ),
-        );
+        _mapController.fitBounds(pts, padding: 64);
       } else {
-        _mapController.move(osm.LatLng(pos.latitude, pos.longitude), 15.0);
+        _mapController.move(osm.LatLng(pos.latitude, pos.longitude), zoom: 15.0);
       }
     } catch (_) {}
   }
@@ -168,77 +161,17 @@ class _AlertScreenState extends State<AlertScreen> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  FlutterMap(
-                    mapController: _mapController,
-                    options: MapOptions(
-                      initialCenter: blueDotPoint,
-                      initialZoom: 14.0,
+                  GoogleJsMapView(
+                    controller: _mapController,
+                    userLocation: blueDotPoint,
+                    hazards: filteredHazards,
+                    routePoints: routePoints,
+                    initialZoom: 14.0,
+                    isDark: isDark,
+                    onHazardTap: (h) => MapHazardDetailsSheet.show(
+                      context,
+                      hazard: h,
                     ),
-                    children: [
-                      TileLayer(
-                        urlTemplate:
-                            'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                        userAgentPackageName: 'com.roadsafety.app',
-                      ),
-                      if (routePoints.length >= 2)
-                        PolylineLayer(
-                          polylines: [
-                            Polyline(
-                              points: routePoints,
-                              color: AppColors.primary,
-                              strokeWidth: 5.5,
-                            ),
-                          ],
-                        ),
-                      MarkerLayer(
-                        markers: [
-                          if (routePoints.length >= 2)
-                            Marker(
-                              point: routePoints.last,
-                              width: 34,
-                              height: 34,
-                              child: const Icon(
-                                Icons.location_on,
-                                size: 32,
-                                color: AppColors.accentRed,
-                              ),
-                            ),
-                          ...filteredHazards.map((h) {
-                            return Marker(
-                              point: osm.LatLng(h.latitude, h.longitude),
-                              width: 36,
-                              height: 36,
-                              child: HazardPinWidget(
-                                isHighSeverity: h.isHighSeverity,
-                                onTap: () => MapHazardDetailsSheet.show(
-                                  context,
-                                  hazard: h,
-                                ),
-                              ),
-                            );
-                          }),
-                          // Blue dot for user's live GPS location drawn above hazard pins
-                          Marker(
-                            point: blueDotPoint,
-                            width: 26,
-                            height: 26,
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: Colors.blueAccent,
-                                shape: BoxShape.circle,
-                                border: Border.all(color: Colors.white, width: 3),
-                                boxShadow: const [
-                                  BoxShadow(
-                                    color: Color(0x44000000),
-                                    blurRadius: 6,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
                   ),
                   // Back button + Filter chips
                   Positioned(

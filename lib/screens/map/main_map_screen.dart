@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart' as osm;
 import 'package:road_safety_app/constants/app_assets.dart';
@@ -26,7 +25,7 @@ import 'package:road_safety_app/utils/app_feedback.dart';
 import 'package:road_safety_app/utils/media_picker_helper.dart';
 import 'package:road_safety_app/widgets/app_buttons.dart';
 import 'package:road_safety_app/widgets/camera_preview_surface.dart';
-import 'package:road_safety_app/widgets/hazard_pin_widget.dart';
+import 'package:road_safety_app/widgets/google_js_map_view.dart';
 import 'package:road_safety_app/widgets/map_filter_bar.dart';
 
 class MainMapScreen extends StatefulWidget {
@@ -40,7 +39,8 @@ class MainMapScreen extends StatefulWidget {
 
 class _MainMapScreenState extends State<MainMapScreen> {
   String _selectedFilterKey = 'near_me';
-  final MapController _mapController = MapController();
+  String _mapType = 'roadmap';
+  final GoogleJsMapController _mapController = GoogleJsMapController();
   osm.LatLng _currentCenter = osm.LatLng(
     GoogleMapsService.defaultAswanCenter.latitude,
     GoogleMapsService.defaultAswanCenter.longitude,
@@ -202,7 +202,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
       if (!mounted) return;
       setState(() => _currentCenter = nextCenter);
       if (_followUserGps) {
-        _mapController.move(nextCenter, 15.0);
+        _mapController.move(nextCenter, zoom: 15.0);
       }
       await AppStateScope.of(context).refreshHazards();
       if (!mounted) return;
@@ -214,7 +214,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
         final moved = osm.LatLng(livePos.latitude, livePos.longitude);
         setState(() => _currentCenter = moved);
         if (_followUserGps) {
-          _mapController.move(moved, _mapController.camera.zoom);
+          _mapController.move(moved);
         }
         _checkNearbyHazardsAndAlert(livePos);
       });
@@ -225,7 +225,7 @@ class _MainMapScreenState extends State<MainMapScreen> {
 
   Future<void> _recenterOnUser() async {
     setState(() => _followUserGps = true);
-    _mapController.move(_currentCenter, 15.5);
+    _mapController.move(_currentCenter, zoom: 15.5);
     await _initLocation(promptIfDisabled: true, showSpinner: true);
   }
 
@@ -796,60 +796,22 @@ class _MainMapScreenState extends State<MainMapScreen> {
     final mapStack = Stack(
       fit: StackFit.expand,
       children: [
-        FlutterMap(
-          mapController: _mapController,
-          options: MapOptions(
-            initialCenter: _currentCenter,
-            initialZoom: 14.5,
-            onPositionChanged: (_, hasGesture) {
-              if (hasGesture && _followUserGps) {
-                setState(() => _followUserGps = false);
-              }
-            },
+        GoogleJsMapView(
+          controller: _mapController,
+          userLocation: _currentCenter,
+          hazards: visibleHazards,
+          initialZoom: 14.5,
+          isDark: isDark,
+          mapType: _mapType,
+          onUserPan: () {
+            if (_followUserGps) {
+              setState(() => _followUserGps = false);
+            }
+          },
+          onHazardTap: (hazard) => MapHazardDetailsSheet.show(
+            context,
+            hazard: hazard,
           ),
-          children: [
-            TileLayer(
-              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-              userAgentPackageName: 'com.roadsafety.app',
-            ),
-            MarkerLayer(
-              markers: [
-                ...visibleHazards.map((hazard) {
-                  return Marker(
-                    point: osm.LatLng(hazard.latitude, hazard.longitude),
-                    width: 36,
-                    height: 36,
-                    child: HazardPinWidget(
-                      isHighSeverity: hazard.isHighSeverity,
-                      onTap: () => MapHazardDetailsSheet.show(
-                        context,
-                        hazard: hazard,
-                      ),
-                    ),
-                  );
-                }),
-                // Keep the user's blue GPS dot painted above all hazard pins.
-                Marker(
-                  point: _currentCenter,
-                  width: 28,
-                  height: 28,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: Colors.blueAccent,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 3),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x44000000),
-                          blurRadius: 6,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
         ),
         Positioned(
           left: 0,
@@ -892,6 +854,37 @@ class _MainMapScreenState extends State<MainMapScreen> {
                   AppAssets.iconDirection,
                   width: 20,
                   height: 20,
+                ),
+              ),
+              const SizedBox(height: 10),
+              _MapCircleAction(
+                tooltip: ar ? 'نوع الخريطة' : 'Map Type',
+                onTap: () {
+                  final next = switch (_mapType) {
+                    'roadmap' => 'satellite',
+                    'satellite' => 'terrain',
+                    _ => 'roadmap',
+                  };
+                  setState(() => _mapType = next);
+                  _mapController.setMapType(next);
+                  AppFeedback.showInfo(
+                    context,
+                    switch (next) {
+                      'satellite' => ar ? 'عرض القمر الصناعي' : 'Satellite view',
+                      'terrain' => ar ? 'عرض التضاريس' : 'Terrain view',
+                      _ => ar ? 'عرض الخريطة العادية' : 'Roadmap view',
+                    },
+                    duration: const Duration(milliseconds: 1400),
+                  );
+                },
+                child: Icon(
+                  _mapType == 'satellite'
+                      ? Icons.satellite_alt_rounded
+                      : _mapType == 'terrain'
+                          ? Icons.terrain_rounded
+                          : Icons.layers_outlined,
+                  size: 20,
+                  color: AppColors.secondary,
                 ),
               ),
               const SizedBox(height: 10),
