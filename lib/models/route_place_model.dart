@@ -35,3 +35,4 @@ class RoutePlaceModel {
   String? localizedStatusNote(bool ar) =>
       ar ? (statusNoteAr ?? statusNote) : statusNote;
 }
+

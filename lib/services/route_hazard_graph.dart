@@ -234,3 +234,4 @@ class RouteHazardGraph {
     return (hazard: nearest, distanceMeters: bestDist);
   }
 }
+

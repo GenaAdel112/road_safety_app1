@@ -142,3 +142,4 @@ class ConfidenceProgressBar extends StatelessWidget {
     );
   }
 }
+
