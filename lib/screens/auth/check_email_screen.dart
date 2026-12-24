@@ -188,3 +188,4 @@ class _CheckEmailScreenState extends State<CheckEmailScreen> {
     );
   }
 }
+

@@ -49,3 +49,4 @@ class CheckEmailSuccessScreen extends StatelessWidget {
     );
   }
 }
+

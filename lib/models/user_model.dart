@@ -107,3 +107,4 @@ class UserModel {
         hasPassword: j['hasPassword'] is bool ? j['hasPassword'] as bool : true,
       );
 }
+
