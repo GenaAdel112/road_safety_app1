@@ -163,3 +163,4 @@ class AppFilterChip extends StatelessWidget {
     );
   }
 }
+
