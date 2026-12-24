@@ -847,3 +847,4 @@ class ApiRoadSafetyRepository implements RoadSafetyRepository {
     return '${diff.inDays} day ago';
   }
 }
+
