@@ -39,11 +39,9 @@ class ApiConfig {
   }
 
   /// Google Maps API key for Maps JavaScript API / Places (New) / Routes API.
-  static const String _defaultMapsApiKey =
-      'AIzaSyB2esdCa61Y_TqYd50AirlVfFgvR8neqTI';
-
+  /// Pass at build/run time via `--dart-define=GOOGLE_MAPS_API_KEY=your_key`.
   static String get googleMapsApiKey =>
-      _envMapsKey.isNotEmpty ? _envMapsKey : _defaultMapsApiKey;
+      _envMapsKey.isNotEmpty ? _envMapsKey : 'YOUR_GOOGLE_MAPS_API_KEY';
 
   static const Duration requestTimeout = Duration(seconds: 25);
 }

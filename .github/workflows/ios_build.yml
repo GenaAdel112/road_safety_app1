@@ -31,10 +31,22 @@ jobs:
 
       - name: Install CocoaPods dependencies
         working-directory: ios
-        run: pod install --repo-update
+        run: |
+          set -o pipefail
+          if ! pod install --repo-update 2>&1 | tee /tmp/pod_install.log; then
+            ERR=$(tail -n 60 /tmp/pod_install.log | python3 -c "import sys; print(sys.stdin.read().replace('%','%25').replace('\r','').replace('\n','%0A'))")
+            echo "::error title=pod install failed::$ERR"
+            exit 1
+          fi
 
       - name: Build unsigned iOS app
-        run: flutter build ios --release --no-codesign
+        run: |
+          set -o pipefail
+          if ! flutter build ios --release --no-codesign 2>&1 | tee /tmp/flutter_ios.log; then
+            ERR=$(tail -n 60 /tmp/flutter_ios.log | python3 -c "import sys; print(sys.stdin.read().replace('%','%25').replace('\r','').replace('\n','%0A'))")
+            echo "::error title=flutter build ios failed::$ERR"
+            exit 1
+          fi
 
       - name: Package RoadSafety_iOS.ipa
         run: |
