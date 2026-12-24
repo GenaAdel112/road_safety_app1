@@ -440,3 +440,4 @@ Future<void> completeSocialAuth(BuildContext context, String provider) async {
     AppFeedback.showFromError(context, e, isArabic: ar);
   }
 }
+

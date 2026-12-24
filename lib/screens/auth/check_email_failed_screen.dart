@@ -37,3 +37,4 @@ class CheckEmailFailedScreen extends StatelessWidget {
     );
   }
 }
+
