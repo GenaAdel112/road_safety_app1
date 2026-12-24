@@ -55,3 +55,4 @@ class FcmService {
     _currentToken = null;
   }
 }
+
