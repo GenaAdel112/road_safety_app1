@@ -18,6 +18,8 @@ import 'package:road_safety_app/widgets/app_buttons.dart';
 import 'package:road_safety_app/widgets/community_post_card.dart';
 import 'package:road_safety_app/widgets/map_filter_bar.dart';
 
+/// Community feed screen displaying real-time hazard posts with search,
+/// filter chips, full post CRUD for owners, and deep-link highlighting.
 class CommunityScreen extends StatefulWidget {
   const CommunityScreen({super.key});
 
@@ -119,11 +121,19 @@ class _CommunityScreenState extends State<CommunityScreen> {
       filtered.sort((a, b) {
         final dA = (a.latitude != null && a.longitude != null)
             ? Geolocator.distanceBetween(
-                _userLat!, _userLng!, a.latitude!, a.longitude!)
+                _userLat!,
+                _userLng!,
+                a.latitude!,
+                a.longitude!,
+              )
             : double.infinity;
         final dB = (b.latitude != null && b.longitude != null)
             ? Geolocator.distanceBetween(
-                _userLat!, _userLng!, b.latitude!, b.longitude!)
+                _userLat!,
+                _userLng!,
+                b.latitude!,
+                b.longitude!,
+              )
             : double.infinity;
         return dA.compareTo(dB);
       });
@@ -133,9 +143,11 @@ class _CommunityScreenState extends State<CommunityScreen> {
 
   void _openPostDetails(AppState appState, CommunityPostModel post) {
     final linkedHazard = appState.hazards
-        .where((h) =>
-            (post.hazardId != null && h.id == post.hazardId) ||
-            h.postId == post.id)
+        .where(
+          (h) =>
+              (post.hazardId != null && h.id == post.hazardId) ||
+              h.postId == post.id,
+        )
         .firstOrNull;
     Navigator.pushNamed(
       context,
@@ -310,16 +322,16 @@ class _CommunityScreenState extends State<CommunityScreen> {
                                             'جاري تحميل تحديثات المجتمع...',
                                           )
                                         : (_searchQuery.trim().isNotEmpty
-                                            ? AppStrings.byBool(
-                                                ar,
-                                                'No matching community updates',
-                                                'لا توجد تحديثات مطابقة',
-                                              )
-                                            : AppStrings.byBool(
-                                                ar,
-                                                'No posts match this filter yet',
-                                                'لا توجد منشورات تطابق هذا الفلتر بعد',
-                                              )),
+                                              ? AppStrings.byBool(
+                                                  ar,
+                                                  'No matching community updates',
+                                                  'لا توجد تحديثات مطابقة',
+                                                )
+                                              : AppStrings.byBool(
+                                                  ar,
+                                                  'No posts match this filter yet',
+                                                  'لا توجد منشورات تطابق هذا الفلتر بعد',
+                                                )),
                                     style: AppTextStyles.cardTitle.copyWith(
                                       color: isDark
                                           ? AppColors.white
@@ -351,9 +363,12 @@ class _CommunityScreenState extends State<CommunityScreen> {
                       separatorBuilder: (_, _) => const SizedBox(height: 12),
                       itemBuilder: (context, index) {
                         final post = posts[index];
-                        final itemKey =
-                            _postKeys.putIfAbsent(post.id, () => GlobalKey());
-                        final isMine = !appState.isAuthenticated ||
+                        final itemKey = _postKeys.putIfAbsent(
+                          post.id,
+                          () => GlobalKey(),
+                        );
+                        final isMine =
+                            !appState.isAuthenticated ||
                             (appState.user.id.isNotEmpty &&
                                 post.authorId == appState.user.id);
                         return KeyedSubtree(
@@ -364,14 +379,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
                             onCardTap: () => _openPostDetails(appState, post),
                             onImageTap: () => _openPostDetails(appState, post),
                             onLikeTap: () async {
-                              final ok =
-                                  await appState.toggleLikePostAsync(post.id);
+                              final ok = await appState.toggleLikePostAsync(
+                                post.id,
+                              );
                               if (!ok && context.mounted) {
                                 AppFeedback.showError(
                                   context,
-                                  ar
-                                      ? 'تعذر حفظ الإعجاب. حاول مرة أخرى.'
-                                      : 'Could not save like. Please try again.',
+                                  ar ? 'تعذر حفظ الإعجاب. حاول مرة أخرى.' : 'Could not save like. Please try again.',
                                 );
                               }
                             },
@@ -381,14 +395,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
                                   post.authorId == appState.user.id) {
                                 AppFeedback.showWarning(
                                   context,
-                                  ar
-                                      ? 'لا يمكنك منح نقاط لمنشورك الخاص.'
-                                      : 'You cannot give score to your own post.',
+                                  ar ? 'لا يمكنك منح نقاط لمنشورك الخاص.' : 'You cannot give score to your own post.',
                                 );
                                 return;
                               }
-                              final ok = await appState
-                                  .toggleApprovePostAsync(post.id);
+                              final ok = await appState.toggleApprovePostAsync(
+                                post.id,
+                              );
                               if (!ok && context.mounted) {
                                 AppFeedback.showError(
                                   context,
@@ -408,30 +421,28 @@ class _CommunityScreenState extends State<CommunityScreen> {
                             onEditTap: !isMine
                                 ? null
                                 : () => showModalBottomSheet<void>(
-                                      context: context,
-                                      isScrollControlled: true,
-                                      backgroundColor: isDark
-                                          ? AppColors.cardDark
-                                          : AppColors.white,
-                                      shape: const RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.vertical(
-                                          top: Radius.circular(22),
-                                        ),
-                                      ),
-                                      builder: (_) => _EditPostSheet(
-                                        post: post,
-                                        ar: ar,
+                                    context: context,
+                                    isScrollControlled: true,
+                                    backgroundColor: isDark
+                                        ? AppColors.cardDark
+                                        : AppColors.white,
+                                    shape: const RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.vertical(
+                                        top: Radius.circular(22),
                                       ),
                                     ),
+                                    builder: (_) =>
+                                        _EditPostSheet(post: post, ar: ar),
+                                  ),
                             onDeleteTap: !isMine
                                 ? null
                                 : () async {
                                     final confirm = await showDialog<bool>(
                                       context: context,
                                       builder: (ctx) => AlertDialog(
-                                        title: Text(ar
-                                            ? 'حذف المنشور'
-                                            : 'Delete Post'),
+                                        title: Text(
+                                          ar ? 'حذف المنشور' : 'Delete Post',
+                                        ),
                                         content: Text(
                                           ar
                                               ? 'هل أنت متأكد من حذف هذا المنشور؟'
@@ -441,7 +452,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
                                           TextButton(
                                             onPressed: () =>
                                                 Navigator.pop(ctx, false),
-                                            child: Text(ar ? 'إلغاء' : 'Cancel'),
+                                            child: Text(
+                                              ar ? 'إلغاء' : 'Cancel',
+                                            ),
                                           ),
                                           TextButton(
                                             onPressed: () =>
@@ -508,8 +521,8 @@ class _EditPostSheetState extends State<_EditPostSheet> {
     super.initState();
     _descController = TextEditingController(text: widget.post.description);
     _locController = TextEditingController(text: widget.post.location);
-    _selectedTag = const ['Pothole', 'Speed bump', 'Others']
-            .contains(widget.post.tag)
+    _selectedTag =
+        const ['Pothole', 'Speed bump', 'Others'].contains(widget.post.tag)
         ? widget.post.tag
         : 'Others';
     _pickedImage = widget.post.imageAssetPath;
@@ -590,7 +603,10 @@ class _EditPostSheetState extends State<_EditPostSheet> {
               ),
               items: const [
                 DropdownMenuItem(value: 'Pothole', child: Text('Pothole')),
-                DropdownMenuItem(value: 'Speed bump', child: Text('Speed bump')),
+                DropdownMenuItem(
+                  value: 'Speed bump',
+                  child: Text('Speed bump'),
+                ),
                 DropdownMenuItem(value: 'Others', child: Text('Others')),
               ],
               onChanged: (v) {
