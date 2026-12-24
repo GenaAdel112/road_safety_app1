@@ -254,3 +254,4 @@ class _AboutLinkTile extends StatelessWidget {
     );
   }
 }
+

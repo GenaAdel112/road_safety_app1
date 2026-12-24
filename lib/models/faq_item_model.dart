@@ -8,3 +8,4 @@ class FaqItemModel {
   final String question;
   final String answer;
 }
+

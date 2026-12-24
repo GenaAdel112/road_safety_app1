@@ -228,3 +228,4 @@ class ProfileAvatarWidget extends StatelessWidget {
     );
   }
 }
+

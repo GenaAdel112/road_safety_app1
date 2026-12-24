@@ -174,3 +174,4 @@ class _FigmaPillSwitch extends StatelessWidget {
     );
   }
 }
+
