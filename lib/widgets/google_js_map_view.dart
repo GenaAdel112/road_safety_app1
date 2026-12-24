@@ -575,3 +575,4 @@ class _GoogleJsMapViewState extends State<GoogleJsMapView> {
 ''';
   }
 }
+

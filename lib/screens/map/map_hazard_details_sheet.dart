@@ -286,3 +286,4 @@ class MapHazardDetailsSheet extends StatelessWidget {
     );
   }
 }
+
